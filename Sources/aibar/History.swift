@@ -1,0 +1,61 @@
+import Foundation
+import AppKit
+
+/// One aibar conversation. The harness keeps the real session; we keep enough to show and resume it.
+struct Conversation: Codable, Identifiable {
+    var id = UUID()
+    var harnessID: String
+    var session: String?
+    var projectPath: String?
+    var workingDirectory: String
+    var title: String
+    var transcript: String
+    var updated: Date
+}
+
+enum History {
+    private static let url: URL = {
+        let dir = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/aibar", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("history.json")
+    }()
+
+    static func load() -> [Conversation] {
+        guard let d = try? Data(contentsOf: url) else { return [] }
+        let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
+        return ((try? dec.decode([Conversation].self, from: d)) ?? []).sorted { $0.updated > $1.updated }
+    }
+
+    static func save(_ c: Conversation) {
+        var all = load().filter { $0.id != c.id }
+        all.insert(c, at: 0)
+        let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
+        if let d = try? enc.encode(Array(all.prefix(100))) { try? d.write(to: url, options: .atomic) }
+    }
+
+    /// Opens the conversation in Terminal via a .command file (no Automation permission needed).
+    static func openInTerminal(_ c: Conversation) {
+        let harness = Harnesses.byID(c.harnessID)
+        guard let exe = harness.executable?.path, let session = c.session else { NSSound.beep(); return }
+        let resume = harness.id == "codex" ? "resume \(sh(session))" : "--resume \(sh(session))"
+        let script = """
+        #!/bin/zsh -l
+        cd \(sh(c.workingDirectory)) || exit 1
+        exec \(sh(exe)) \(resume)
+
+        """
+        let dir = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/aibar/handoff", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appendingPathComponent("\(c.id.uuidString).command")
+        do {
+            try script.write(to: file, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+            let terminal = URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")
+            NSWorkspace.shared.open([file], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration())
+        } catch { NSSound.beep() }
+    }
+
+    private static func sh(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+}

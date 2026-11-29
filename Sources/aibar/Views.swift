@@ -1,0 +1,168 @@
+import SwiftUI
+
+/// The multicolour sparkle from the design.
+struct SparkleIcon: View {
+    var size: CGFloat
+    var spinning: Bool
+    @State private var angle: Double = 0
+
+    var body: some View {
+        Image(systemName: "sparkle")
+            .font(.system(size: size, weight: .semibold))
+            .foregroundStyle(AngularGradient(
+                colors: [.orange, .pink, .purple, .blue, .cyan, .yellow, .orange], center: .center))
+            .rotationEffect(.degrees(angle))
+            .onChange(of: spinning) { _, on in updateSpin(on) }
+            .onAppear { updateSpin(spinning) }
+    }
+
+    private func updateSpin(_ on: Bool) {
+        if on {
+            withAnimation(.linear(duration: 1.6).repeatForever(autoreverses: false)) { angle = 360 }
+        } else {
+            withAnimation(.easeOut(duration: 0.2)) { angle = 0 }
+        }
+    }
+}
+
+/// The text field that lives inside the Dock.
+struct FieldView: View {
+    @ObservedObject var model: BarModel
+    @FocusState private var focused: Bool
+    var onFocusChange: (Bool) -> Void
+
+    private var font: CGFloat { max(11, model.tileSize * 0.38) }
+
+    private var placeholder: String {
+        if model.running { return model.status }
+        if model.session != nil { return "Follow up…" }
+        return "Ask \(model.harness.name)…"
+    }
+
+    var body: some View {
+        HStack(spacing: font * 0.55) {
+            // The current agent's icon; click to switch agents.
+            Button { model.showHarnessMenu?() } label: {
+                ZStack {
+                    Image(nsImage: model.harness.icon)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: font * 1.6, height: font * 1.6)
+                        .opacity(model.running ? 0.55 : 1)
+                    if model.running {
+                        SparkleIcon(size: font * 0.95, spinning: true)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .help("\(model.harness.name) — click to switch agent")
+            ZStack(alignment: .leading) {
+                if model.input.isEmpty {
+                    Text(placeholder)
+                        .foregroundStyle(.white.opacity(model.running ? 0.75 : 0.45))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .allowsHitTesting(false)
+                }
+                TextField("", text: $model.input)
+                    .textFieldStyle(.plain)
+                    .foregroundStyle(.white)
+                    .focused($focused)
+                    .onSubmit { model.submit() }
+                    .onExitCommand { model.dismiss(); if !model.showsResult { focused = false } }
+            }
+            .font(.system(size: font))
+            // Project chip: which folder the agent works in, plus history.
+            Button { model.showMenu?() } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "folder")
+                    Text(model.projectName).lineLimit(1).truncationMode(.middle)
+                    Image(systemName: "chevron.down").font(.system(size: font * 0.55, weight: .semibold))
+                }
+                .font(.system(size: font * 0.72))
+                .foregroundStyle(.white.opacity(0.7))
+                .padding(.horizontal, font * 0.5)
+                .padding(.vertical, font * 0.18)
+                .background(Capsule().fill(.white.opacity(0.1)))
+                .frame(maxWidth: model.tileSize * 2.6)
+            }
+            .buttonStyle(.plain)
+            .help("Project folder and recent conversations")
+            if model.fullAccess {
+                Image(systemName: "exclamationmark.shield.fill")
+                    .font(.system(size: font * 0.85))
+                    .foregroundStyle(.orange)
+                    .help("Full access is on: the agent runs without permission checks.")
+            }
+        }
+        .padding(.horizontal, font * 0.8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            if model.pinned {
+                Capsule().fill(.ultraThinMaterial)
+                    .overlay(Capsule().strokeBorder(.white.opacity(0.18)))
+                    .environment(\.colorScheme, .dark)
+            } else {
+                // A recessed well so the field reads as its own control on the Dock's glass.
+                Capsule().fill(.black.opacity(focused ? 0.28 : 0.18))
+                    .overlay(Capsule().strokeBorder(.white.opacity(focused ? 0.35 : 0.16), lineWidth: 1))
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { focused = true }
+        .onChange(of: focused) { _, f in onFocusChange(f) }
+        .onReceive(NotificationCenter.default.publisher(for: .aibarFocusField)) { _ in focused = true }
+        .onReceive(NotificationCenter.default.publisher(for: .aibarBlurField)) { _ in focused = false }
+    }
+}
+
+/// The conversation panel that grows above the field.
+struct ResultView: View {
+    @ObservedObject var model: BarModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    Text(model.transcript)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.primary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
+                    Color.clear.frame(height: 1).id("end")
+                }
+                .onChange(of: model.transcript) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
+            }
+            Divider().opacity(0.4)
+            HStack(spacing: 8) {
+                if model.running {
+                    ProgressView().controlSize(.mini)
+                    Text(model.status).lineLimit(1).truncationMode(.middle)
+                } else {
+                    Text("\(model.harness.name) · \(model.projectName)")
+                }
+                Spacer()
+                if !model.running, let c = model.conversation, c.session != nil {
+                    Button("Open in Terminal") { History.openInTerminal(c) }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.white.opacity(0.85))
+                    Text("·")
+                }
+                Text(model.running ? "esc to stop" : "esc to close · ↩ to follow up")
+            }
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+        }
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.12)))
+        .environment(\.colorScheme, .dark)
+    }
+}
+
+extension Notification.Name {
+    static let aibarFocusField = Notification.Name("aibarFocusField")
+    static let aibarBlurField = Notification.Name("aibarBlurField")
+}

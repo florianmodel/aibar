@@ -1,0 +1,147 @@
+import SwiftUI
+
+final class BarModel: ObservableObject {
+    @Published var input = ""
+    @Published var status = ""          // live one-liner while running
+    @Published var transcript = ""      // shown in the result panel
+    @Published var running = false
+    @Published var tileSize: CGFloat = 50
+    @Published var pinned = false       // drawn as a free-standing pill (Dock hidden / no Dock access)
+    @Published var harnessID: String {
+        didSet { UserDefaults.standard.set(harnessID, forKey: "harness"); if oldValue != harnessID { newConversation() } }
+    }
+    @Published var fullAccess: Bool {
+        didSet { UserDefaults.standard.set(fullAccess, forKey: "fullAccess") }
+    }
+    /// Folder the agent works in; nil = aibar's own workspace (or home with full access).
+    @Published var projectPath: String? {
+        didSet {
+            UserDefaults.standard.set(projectPath, forKey: "project")
+            if oldValue != projectPath { newConversation() }
+        }
+    }
+
+    @Published var conversation: Conversation?
+    let runner = HarnessRunner()
+    var onChange: (() -> Void)?
+    /// Set by the app delegate: shows the project / history menu under the field's chip.
+    var showMenu: (() -> Void)?
+    /// Set by the app delegate: shows the agent picker under the field's icon.
+    var showHarnessMenu: (() -> Void)?
+
+    var harness: Harness { Harnesses.byID(harnessID) }
+    var session: String? { conversation?.session }
+    var showsResult: Bool { running || !transcript.isEmpty }
+    var projectName: String { projectPath.map { ($0 as NSString).lastPathComponent } ?? "No project" }
+
+    var workingDirectory: URL {
+        if let p = projectPath { return URL(fileURLWithPath: p, isDirectory: true) }
+        return HarnessRunner.workingDirectory(fullAccess: fullAccess)
+    }
+
+    init() {
+        harnessID = UserDefaults.standard.string(forKey: "harness") ?? "claude"
+        fullAccess = UserDefaults.standard.bool(forKey: "fullAccess")
+        projectPath = UserDefaults.standard.string(forKey: "project")
+        runner.onEvent = { [weak self] in self?.handle($0) }
+    }
+
+    func submit(harnessOverride: String? = nil) {
+        let prompt = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty else { return }
+        if let h = harnessOverride, h != harnessID { harnessID = h }
+        input = ""
+        if conversation == nil {
+            conversation = Conversation(harnessID: harnessID, session: nil, projectPath: projectPath,
+                                        workingDirectory: workingDirectory.path,
+                                        title: String(prompt.prefix(80)), transcript: "", updated: Date())
+        }
+        if !transcript.isEmpty { transcript += "\n\n" }
+        transcript += "› \(prompt)\n\n"
+        running = true
+        status = "Starting \(harness.name)…"
+        let cwd = URL(fileURLWithPath: conversation!.workingDirectory, isDirectory: true)
+        runner.run(harness, prompt: prompt, fullAccess: fullAccess, resume: session, cwd: cwd)
+        persist()
+        onChange?()
+    }
+
+    /// Entry point for Spotlight / URL scheme: run a prompt in a fresh conversation.
+    func ask(_ prompt: String, harness id: String?) {
+        if running { runner.cancel(); running = false }
+        newConversation()
+        input = prompt
+        submit(harnessOverride: id)
+    }
+
+    func cancel() {
+        runner.cancel()
+        running = false
+        status = ""
+        transcript += "\n(stopped)"
+        persist()
+        onChange?()
+    }
+
+    /// Esc: stop a running job, else close the conversation (it stays in history).
+    func dismiss() {
+        if running { cancel(); return }
+        newConversation()
+    }
+
+    func newConversation() {
+        guard !running else { return }
+        conversation = nil
+        transcript = ""
+        status = ""
+        onChange?()
+    }
+
+    func resume(_ c: Conversation) {
+        if running { runner.cancel(); running = false }
+        // Assign without triggering newConversation via didSet.
+        let target = c
+        if harnessID != target.harnessID { harnessID = target.harnessID }
+        if projectPath != target.projectPath { projectPath = target.projectPath }
+        conversation = target
+        transcript = target.transcript
+        status = ""
+        onChange?()
+    }
+
+    private func persist() {
+        guard var c = conversation else { return }
+        c.transcript = transcript
+        c.updated = Date()
+        conversation = c
+        History.save(c)
+    }
+
+    private func handle(_ e: HarnessEvent) {
+        switch e {
+        case .started(let s):
+            if let s { conversation?.session = s }
+            status = "Thinking…"
+        case .status(let s):
+            status = s
+            transcript += "  ⏺ \(s)\n"
+        case .text(let t):
+            transcript += t
+        case .finished(let ok, let text, let s):
+            if let s { conversation?.session = s }
+            running = false
+            status = ""
+            // Claude repeats the final message in `result`; only append it if we haven't streamed it.
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty && !transcript.contains(trimmed) {
+                transcript += (ok ? "" : "✕ ") + trimmed + "\n"
+            } else if !ok && trimmed.isEmpty {
+                transcript += "✕ Failed.\n"
+            } else if let r = trimmed.range(of: "⚠︎"), !transcript.contains(String(trimmed[r.lowerBound...])) {
+                transcript += String(trimmed[r.lowerBound...]) + "\n"
+            }
+            persist()
+        }
+        onChange?()
+    }
+}
