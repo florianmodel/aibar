@@ -2,10 +2,10 @@ cask "aibar" do
   version "0.1"
   sha256 "REPLACE_WITH_SHA256"
 
-  url "https://github.com/OWNER/aibar/releases/download/v#{version}/aibar-#{version}.dmg"
+  url "https://github.com/florianmodel/aibar/releases/download/v#{version}/aibar-#{version}.dmg"
   name "aibar"
   desc "AI prompt field inside the macOS Dock for Claude Code, ChatGPT (Codex) and Gemini CLI"
-  homepage "https://github.com/OWNER/aibar"
+  homepage "https://github.com/florianmodel/aibar"
 
   depends_on macos: ">= :sonoma"
 
