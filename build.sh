@@ -30,14 +30,25 @@ xcrun appintentsmetadataprocessor --output "$INT/out" \
   --source-file-list "$INT/sources.txt" --swift-const-vals-list "$INT/constvals.txt" --force 2>/dev/null
 cp -R "$INT/out/Metadata.appintents" "$APP/Contents/Resources/"
 
-# Signs with the self-signed "aibar dev" identity when present, so the Accessibility grant
-# survives rebuilds. Without it, falls back to ad-hoc (re-grant after every build).
-IDENTITY="aibar dev"
-if security find-identity -p codesigning | grep -q "\"$IDENTITY\""; then
+# Signing, best first:
+#  1. "Developer ID Application" or "Apple Development" (Apple-issued, has a Team ID). App Intents
+#     (Spotlight actions, Focus filter) only connect to apps with a Team ID. A free Apple ID added in
+#     Xcode → Settings → Accounts gives an "Apple Development" certificate.
+#  2. The self-signed "aibar dev" identity: Accessibility grant survives rebuilds, no App Intents.
+#  3. Ad-hoc: re-grant Accessibility after every build, no App Intents.
+IDENTITIES=$(security find-identity -v -p codesigning)
+IDENTITY=$(print -r -- "$IDENTITIES" | grep -oE '"(Developer ID Application|Apple Development): [^"]+"' | head -1 | tr -d '"' || true)
+if [[ -n "$IDENTITY" ]]; then
   codesign --force --sign "$IDENTITY" "$APP"
+elif security find-identity -p codesigning | grep -q '"aibar dev"'; then
+  IDENTITY="aibar dev"
+  codesign --force --sign "$IDENTITY" "$APP"
+  echo "note: signed with self-signed 'aibar dev' — Spotlight actions and Focus filters need an Apple-issued identity"
 else
+  IDENTITY="ad-hoc"
   codesign --force --sign - "$APP"
 fi
+echo "Signed with: $IDENTITY"
 # Register with Launch Services so Spotlight and the aibar:// URL scheme find this copy.
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP"
 echo "Built $APP"
