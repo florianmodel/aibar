@@ -26,6 +26,7 @@ aibar is a small AI prompt field that lives inside the macOS Dock. Type a prompt
 
 ## Requirements
 
+- A Mac with Apple silicon (M1 or later)
 - macOS 14 (Sonoma) or later
 - At least one agent: a Claude Code, Codex or Gemini CLI install, or the ChatGPT app
 
