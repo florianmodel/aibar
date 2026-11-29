@@ -161,6 +161,7 @@ private struct SettingsView: View {
     @State private var spacers = AppSettings.spacerCount
     @State private var launchAtLogin = AppSettings.launchAtLogin
     @State private var debug = AppSettings.debugLogging
+    @State private var autoUpdate = Updater.shared.automaticallyChecksForUpdates
 
     var body: some View {
         Form {
@@ -191,6 +192,12 @@ private struct SettingsView: View {
                         AppSettings.launchAtLogin = new
                         launchAtLogin = AppSettings.launchAtLogin
                     }
+            }
+
+            Section {
+                Toggle("Automatically check for updates", isOn: $autoUpdate)
+                    .disabled(!Updater.shared.isAvailable)
+                    .onChange(of: autoUpdate) { _, new in Updater.shared.automaticallyChecksForUpdates = new }
             }
 
             Section {

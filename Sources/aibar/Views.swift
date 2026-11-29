@@ -1,26 +1,17 @@
 import SwiftUI
 
-/// The multicolour sparkle from the design.
-struct SparkleIcon: View {
+/// Minimal ring spinner shown in place of the agent icon while it works.
+struct Spinner: View {
     var size: CGFloat
-    var spinning: Bool
-    @State private var angle: Double = 0
 
     var body: some View {
-        Image(systemName: "sparkle")
-            .font(.system(size: size, weight: .semibold))
-            .foregroundStyle(AngularGradient(
-                colors: [.orange, .pink, .purple, .blue, .cyan, .yellow, .orange], center: .center))
-            .rotationEffect(.degrees(angle))
-            .onChange(of: spinning) { _, on in updateSpin(on) }
-            .onAppear { updateSpin(spinning) }
-    }
-
-    private func updateSpin(_ on: Bool) {
-        if on {
-            withAnimation(.linear(duration: 1.6).repeatForever(autoreverses: false)) { angle = 360 }
-        } else {
-            withAnimation(.easeOut(duration: 0.2)) { angle = 0 }
+        TimelineView(.animation) { ctx in
+            let turns = ctx.date.timeIntervalSinceReferenceDate / 0.9
+            Circle()
+                .trim(from: 0, to: 0.72)
+                .stroke(.white.opacity(0.85), style: StrokeStyle(lineWidth: max(1.5, size * 0.11), lineCap: .round))
+                .frame(width: size, height: size)
+                .rotationEffect(.degrees(turns.truncatingRemainder(dividingBy: 1) * 360))
         }
     }
 }
@@ -71,9 +62,12 @@ struct FieldView: View {
                     .resizable()
                     .interpolation(.high)
                     .frame(width: font * 1.6, height: font * 1.6)
-                    .opacity(model.running ? 0.55 : 1)
-                if model.running { SparkleIcon(size: font * 0.95, spinning: true) }
+                    .opacity(model.running ? 0 : 1)
+                if model.running {
+                    Spinner(size: font * 1.1).transition(.opacity)
+                }
             }
+            .animation(.easeInOut(duration: 0.2), value: model.running)
         }
         .buttonStyle(.plain)
         .help("\(model.harness.name) — click to switch agent")

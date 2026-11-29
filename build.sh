@@ -12,13 +12,21 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp .build/release/aibar "$APP/Contents/MacOS/aibar"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 
+# Sparkle (auto-updates). ditto keeps the framework's symlinks. aibar is not sandboxed, so the
+# XPC services are not needed (Sparkle docs allow removing them) and we don't have to sign them.
+mkdir -p "$APP/Contents/Frameworks"
+SPARKLE=.build/release/Sparkle.framework
+[[ -d "$SPARKLE" ]] || SPARKLE=$(find .build/artifacts -name Sparkle.framework -path '*macos*' -type d | head -1)
+ditto "$SPARKLE" "$APP/Contents/Frameworks/Sparkle.framework"
+rm -rf "$APP/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" "$APP/Contents/Frameworks/Sparkle.framework/XPCServices"
+
 # App Intents metadata (Spotlight / Shortcuts actions). Xcode normally does this; we do it by hand:
 # 1) have the compiler emit "const values" for the intent types, 2) run Apple's metadata processor.
 INT=.build/intents
 rm -rf "$INT" && mkdir -p "$INT/out"
 SDK=$(xcrun --show-sdk-path)
 print -r -- '["AppIntent","SetFocusFilterIntent","EntityQuery","AppEntity","TransientEntity","AppEnum","AppShortcutProviding","AppShortcutsProvider","AnyResolverProviding","AppIntentsPackage","DynamicOptionsProvider","_IntentValueRepresentable","IntentValueQuery","Resolver"]' > "$INT/protocols.json"
-xcrun swiftc -module-name aibar -target arm64-apple-macos14.0 -sdk "$SDK" -swift-version 5 -wmo -typecheck \
+xcrun swiftc -module-name aibar -target arm64-apple-macos14.0 -sdk "$SDK" -swift-version 5 -wmo -typecheck -F "$(dirname "$SPARKLE")" \
   Sources/aibar/*.swift -emit-const-values-path "$INT/aibar.swiftconstvalues" \
   -Xfrontend -const-gather-protocols-file -Xfrontend "$INT/protocols.json" 2>/dev/null
 print -r -- "$PWD/$INT/aibar.swiftconstvalues" > "$INT/constvals.txt"
@@ -36,17 +44,25 @@ cp -R "$INT/out/Metadata.appintents" "$APP/Contents/Resources/"
 #     Xcode → Settings → Accounts gives an "Apple Development" certificate.
 #  2. The self-signed "aibar dev" identity: Accessibility grant survives rebuilds, no App Intents.
 #  3. Ad-hoc: re-grant Accessibility after every build, no App Intents.
+# Sparkle's nested code first (inside out), then the app.
+sign_app() {
+  local id=$1 sp="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
+  codesign --force --sign "$id" "$sp/Autoupdate"
+  codesign --force --sign "$id" "$sp/Updater.app"
+  codesign --force --sign "$id" "$APP/Contents/Frameworks/Sparkle.framework"
+  codesign --force --sign "$id" "$APP"
+}
 IDENTITIES=$(security find-identity -v -p codesigning)
 IDENTITY=$(print -r -- "$IDENTITIES" | grep -oE '"(Developer ID Application|Apple Development): [^"]+"' | head -1 | tr -d '"' || true)
 if [[ -n "$IDENTITY" ]]; then
-  codesign --force --sign "$IDENTITY" "$APP"
+  sign_app "$IDENTITY"
 elif security find-identity -p codesigning | grep -q '"aibar dev"'; then
   IDENTITY="aibar dev"
-  codesign --force --sign "$IDENTITY" "$APP"
+  sign_app "$IDENTITY"
   echo "note: signed with self-signed 'aibar dev' — Spotlight actions and Focus filters need an Apple-issued identity"
 else
   IDENTITY="ad-hoc"
-  codesign --force --sign - "$APP"
+  sign_app -
 fi
 echo "Signed with: $IDENTITY"
 # Register with Launch Services so Spotlight and the aibar:// URL scheme find this copy.

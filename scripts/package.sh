@@ -21,7 +21,14 @@ echo "Packaging aibar $VERSION"
 
 if [[ -n "${DEVELOPER_ID:-}" ]]; then
   echo "Signing $APP with: $DEVELOPER_ID"
-  codesign --force --deep --options runtime --timestamp --sign "$DEVELOPER_ID" "$APP"
+  # Inside out: Sparkle's helpers, the framework, then the app (no --deep).
+  SPB="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
+  SIGN=(codesign --force --options runtime --timestamp --sign "$DEVELOPER_ID")
+  for x in "$SPB"/XPCServices/*.xpc(N); do "${SIGN[@]}" "$x"; done
+  "${SIGN[@]}" "$SPB/Autoupdate"
+  "${SIGN[@]}" "$SPB/Updater.app"
+  "${SIGN[@]}" "$APP/Contents/Frameworks/Sparkle.framework"
+  "${SIGN[@]}" "$APP"
   codesign --verify --deep --strict "$APP"
 else
   echo "warning: DEVELOPER_ID is not set. The app keeps its local signature and the DMG will only run on this Mac (Gatekeeper will block it elsewhere)." >&2

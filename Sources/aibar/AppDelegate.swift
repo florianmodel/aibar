@@ -416,6 +416,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(withTitle: "Setup…", action: #selector(showSetup), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
+        menu.addItem(withTitle: "Check for Updates…", action: Updater.shared.isAvailable ? #selector(checkForUpdates) : nil, keyEquivalent: "").target = self
         menu.addItem(withTitle: "Uninstall aibar…", action: #selector(uninstall), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Quit aibar", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     }
@@ -443,6 +444,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func showSettings() { SettingsWindow.show() }
+    @objc func checkForUpdates() { Updater.shared.checkForUpdates() }
 
     /// Restores the Dock, turns off launch at login and moves the app to the Trash.
     /// History and settings stay unless the user ticks the box.
