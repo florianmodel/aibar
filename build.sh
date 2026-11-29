@@ -17,7 +17,7 @@ cp Resources/Info.plist "$APP/Contents/Info.plist"
 INT=.build/intents
 rm -rf "$INT" && mkdir -p "$INT/out"
 SDK=$(xcrun --show-sdk-path)
-print -r -- '["AppIntent","EntityQuery","AppEntity","TransientEntity","AppEnum","AppShortcutProviding","AppShortcutsProvider","AnyResolverProviding","AppIntentsPackage","DynamicOptionsProvider","_IntentValueRepresentable","IntentValueQuery","Resolver"]' > "$INT/protocols.json"
+print -r -- '["AppIntent","SetFocusFilterIntent","EntityQuery","AppEntity","TransientEntity","AppEnum","AppShortcutProviding","AppShortcutsProvider","AnyResolverProviding","AppIntentsPackage","DynamicOptionsProvider","_IntentValueRepresentable","IntentValueQuery","Resolver"]' > "$INT/protocols.json"
 xcrun swiftc -module-name aibar -target arm64-apple-macos14.0 -sdk "$SDK" -swift-version 5 -wmo -typecheck \
   Sources/aibar/*.swift -emit-const-values-path "$INT/aibar.swiftconstvalues" \
   -Xfrontend -const-gather-protocols-file -Xfrontend "$INT/protocols.json" 2>/dev/null

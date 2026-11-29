@@ -1,0 +1,77 @@
+import AppIntents
+import AppKit
+
+/// System Settings → Focus → <a Focus> → Focus filters → aibar: pick the agent and project
+/// to use while that Focus is on. When it ends, aibar returns to what you had before.
+
+enum AgentChoice: String, AppEnum {
+    case claude, codex, gemini
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Agent"
+    static let caseDisplayRepresentations: [AgentChoice: DisplayRepresentation] = [
+        .claude: "Claude Code",
+        .codex: "ChatGPT",
+        .gemini: "Gemini CLI",
+    ]
+}
+
+struct ProjectEntity: AppEntity {
+    /// Folder path; empty string means "No project".
+    let id: String
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Project"
+    static let defaultQuery = ProjectQuery()
+    var displayRepresentation: DisplayRepresentation {
+        id.isEmpty ? "No project" : DisplayRepresentation(title: "\((id as NSString).lastPathComponent)", subtitle: "\(id)")
+    }
+}
+
+struct ProjectQuery: EntityQuery {
+    func entities(for identifiers: [String]) async throws -> [ProjectEntity] {
+        identifiers.map(ProjectEntity.init(id:))
+    }
+    func suggestedEntities() async throws -> [ProjectEntity] {
+        var seen = Set<String>()
+        let paths = (Projects.recent(for: "claude") + Projects.recent(for: "codex"))
+            .sorted { $0.lastUsed > $1.lastUsed }
+            .map(\.path)
+            .filter { seen.insert($0).inserted }
+        return [ProjectEntity(id: "")] + paths.map(ProjectEntity.init(id:))
+    }
+}
+
+struct AibarFocusFilter: SetFocusFilterIntent {
+    static let title: LocalizedStringResource = "Set agent and project"
+    static let description = IntentDescription("Use a specific agent and project in aibar while this Focus is on.")
+
+    @Parameter(title: "Agent") var agent: AgentChoice?
+    @Parameter(title: "Project") var project: ProjectEntity?
+
+    var displayRepresentation: DisplayRepresentation {
+        let a = agent.map { AgentChoice.caseDisplayRepresentations[$0]?.title ?? "" } ?? "Unchanged"
+        let p = project.map { $0.id.isEmpty ? "No project" : ($0.id as NSString).lastPathComponent } ?? "Unchanged"
+        return DisplayRepresentation(title: "\(a)", subtitle: "\(p)")
+    }
+
+    private static let savedKey = "focus.saved"   // what was selected before the Focus started
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        guard let model = (NSApp.delegate as? AppDelegate)?.model else { return .result() }
+        let d = UserDefaults.standard
+        if agent == nil && project == nil {
+            // Focus ended (the system calls us with the filter cleared): restore.
+            if let saved = d.dictionary(forKey: Self.savedKey) as? [String: String] {
+                if let h = saved["harness"] { model.harnessID = h }
+                let p = saved["project"] ?? ""
+                model.projectPath = p.isEmpty ? nil : p
+                d.removeObject(forKey: Self.savedKey)
+            }
+            return .result()
+        }
+        if d.dictionary(forKey: Self.savedKey) == nil {
+            d.set(["harness": model.harnessID, "project": model.projectPath ?? ""], forKey: Self.savedKey)
+        }
+        if let agent, Harnesses.byID(agent.rawValue).isInstalled { model.harnessID = agent.rawValue }
+        if let project { model.projectPath = project.id.isEmpty ? nil : project.id }
+        return .result()
+    }
+}

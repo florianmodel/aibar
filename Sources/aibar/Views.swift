@@ -46,8 +46,9 @@ struct FieldView: View {
             agentButton
             statusChip
             inputArea
+            micButton
             projectChip
-            trailingIcons
+            accessBadge
         }
         .padding(.horizontal, font * 0.8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -146,7 +147,7 @@ struct FieldView: View {
         .help("Project folder and recent conversations")
     }
 
-    @ViewBuilder private var trailingIcons: some View {
+    @ViewBuilder private var micButton: some View {
         if focused && model.input.isEmpty && !model.running {
             Button {
                 NSApp.sendAction(Selector(("startDictation:")), to: nil, from: nil)
@@ -156,6 +157,9 @@ struct FieldView: View {
             .buttonStyle(.plain)
             .help("Dictate (uses macOS Dictation)")
         }
+    }
+
+    @ViewBuilder private var accessBadge: some View {
         if model.fullAccess {
             Image(systemName: "exclamationmark.shield.fill")
                 .font(.system(size: font * 0.85))
