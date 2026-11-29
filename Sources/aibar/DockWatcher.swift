@@ -105,7 +105,7 @@ final class DockWatcher {
 
     /// ~/Library/Application Support/aibar/dock-events.txt — which triggers actually fire.
     func log(_ s: String) {
-        guard loggedEvents < 3000 else { return }
+        guard AppSettings.debugLogging, loggedEvents < 3000 else { return }
         loggedEvents += 1
         let url = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/aibar/dock-events.txt")

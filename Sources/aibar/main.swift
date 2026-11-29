@@ -93,6 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         watcher.wake = { [weak self] secs in self?.wake(secs) }
         watcher.start()
         wake(1.0)
+        Onboarding.showIfNeeded(onboardingActions)
 
         let wc = NSWorkspace.shared.notificationCenter
         for n in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
@@ -125,9 +126,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if moving { wake(0.6); traceDock(dock) }
             lastDockFrame = dock
             dockShown = dock.minY >= screen.frame.minY - 1 && !moving
-            model.tileSize = layout.tileSize
+            // Magnification enlarges icons under the pointer; size the text from the Dock's base tile size.
+            let baseTile = PrivateDock.tileSize.map { min($0 + 2, layout.tileSize) } ?? layout.tileSize
+            if abs(model.tileSize - baseTile) > 0.5 { model.tileSize = baseTile }
 
-            let h = layout.tileSize * 0.98
+            let h = baseTile * 0.98
             if let slot = layout.slot {
                 let inset = layout.tileSize * 0.12
                 field = CGRect(x: slot.minX + inset, y: layout.iconCenterY - h / 2, width: slot.width - inset * 2, height: h)
@@ -171,7 +174,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Appends Dock frame changes (with timestamps) to dock-anim.txt for debugging the show/hide animation.
     private var traceLines = 0
     private func traceDock(_ r: CGRect) {
-        guard traceLines < 2000 else { return }
+        guard AppSettings.debugLogging, traceLines < 2000 else { return }
         traceLines += 1
         let url = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/aibar/dock-anim.txt")
@@ -203,7 +206,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.async { me.focusField() }
             return noErr
         }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), nil)
-        RegisterEventHotKey(UInt32(kVK_Space), UInt32(controlKey | optionKey),
+        applyHotKey()
+        AppSettings.onHotKeyChange = { [weak self] in self?.applyHotKey() }
+    }
+
+    /// (Re-)registers the global shortcut from Settings.
+    private func applyHotKey() {
+        if let old = hotKey { UnregisterEventHotKey(old); hotKey = nil }
+        RegisterEventHotKey(AppSettings.hotKeyCode, AppSettings.hotKeyModifiers,
                             EventHotKeyID(signature: OSType(0x6169_6272), id: 1),
                             GetApplicationEventTarget(), 0, &hotKey)
     }
@@ -341,7 +351,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        menu.addItem(withTitle: "Ask…  ⌃⌥Space", action: #selector(focusField), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Ask…  \(AppSettings.hotKeyDisplay)", action: #selector(focusField), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Harness", action: nil, keyEquivalent: ""))
         for h in Harnesses.all {
@@ -376,6 +386,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(withTitle: "Make room in Dock", action: #selector(makeSpace), keyEquivalent: "").target = self
         }
         menu.addItem(.separator())
+        menu.addItem(withTitle: "Setup…", action: #selector(showSetup), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
+        menu.addItem(withTitle: "Uninstall aibar…", action: #selector(uninstall), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Quit aibar", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     }
 
@@ -401,9 +414,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
     }
 
+    @objc func showSettings() { SettingsWindow.show() }
+
+    /// Restores the Dock, turns off launch at login and moves the app to the Trash.
+    /// History and settings stay unless the user ticks the box.
+    @objc func uninstall() {
+        let a = NSAlert()
+        a.messageText = "Uninstall aibar?"
+        a.informativeText = "This removes aibar's blank spaces from your Dock (the Dock restarts), turns off launch at login and moves aibar to the Trash."
+        a.showsSuppressionButton = true
+        a.suppressionButton?.title = "Also delete conversation history and settings"
+        a.addButton(withTitle: "Uninstall")
+        a.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        if DockSpacer.installedCount > 0 { DockSpacer.remove() }
+        AppSettings.launchAtLogin = false
+        if a.suppressionButton?.state == .on {
+            let support = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Application Support/aibar")
+            NSWorkspace.shared.recycle([support]) { _, _ in }
+            if let id = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: id) }
+        }
+        NSWorkspace.shared.recycle([Bundle.main.bundleURL]) { _, _ in
+            DispatchQueue.main.async { NSApp.terminate(nil) }
+        }
+    }
+
+    private var onboardingActions: OnboardingActions {
+        OnboardingActions(makeRoomInDock: { [weak self] in self?.makeSpace() },
+                          chooseHarness: { [weak self] id in self?.model.harnessID = id })
+    }
+
+    @objc func showSetup() { Onboarding.show(onboardingActions) }
+
     @objc func makeSpace() {
         // Regular spacer tiles are one icon wide; the design's field is ~7.7 icons wide.
-        DockSpacer.install(count: 7)
+        DockSpacer.install(count: AppSettings.spacerCount)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.relayout(force: true) }
     }
 

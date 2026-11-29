@@ -6,6 +6,7 @@ enum HarnessEvent {
     case status(String)          // short one-liner for the field ("Bash: ls ~")
     case text(String)            // assistant prose
     case finished(ok: Bool, text: String, session: String?)
+    case blocked([String])       // tools the agent wanted but wasn't allowed to use (sent before .finished)
 }
 
 /// A local AI CLI that can be driven headlessly.
@@ -17,7 +18,8 @@ protocol Harness {
     var bundledPaths: [String] { get }
     /// Desktop apps whose icon represents this harness (first one installed wins).
     var iconApps: [String] { get }
-    func arguments(prompt: String, fullAccess: Bool, resume: String?) -> [String]
+    /// `allowed`: extra tools the user approved (Claude Code tool names); ignored by harnesses without per-tool rules.
+    func arguments(prompt: String, fullAccess: Bool, resume: String?, allowed: [String]) -> [String]
     func parse(line: String) -> [HarnessEvent]
 }
 
@@ -67,13 +69,13 @@ struct ClaudeHarness: Harness {
     let id = "claude", name = "Claude Code", binary = "claude"
     var iconApps: [String] { ["/Applications/Claude.app"] }
 
-    func arguments(prompt: String, fullAccess: Bool, resume: String?) -> [String] {
+    func arguments(prompt: String, fullAccess: Bool, resume: String?, allowed: [String]) -> [String] {
         var a = ["-p", prompt, "--output-format", "stream-json", "--verbose"]
         if fullAccess {
             a += ["--permission-mode", "bypassPermissions"]
         } else {
             a += ["--permission-mode", "acceptEdits",
-                  "--allowedTools", "Read", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite"]
+                  "--allowedTools", "Read", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite"] + allowed
         }
         if let resume { a += ["--resume", resume] }
         return a
@@ -96,12 +98,13 @@ struct ClaudeHarness: Harness {
                 }
             }
         case "result":
-            var text = (o["result"] as? String) ?? ""
+            let text = (o["result"] as? String) ?? ""
+            var events: [HarnessEvent] = []
             if let denials = o["permission_denials"] as? [[String: Any]], !denials.isEmpty {
-                let names = Set(denials.compactMap { $0["tool_name"] as? String }).sorted().joined(separator: ", ")
-                text += "\n\n⚠︎ Blocked without permission: \(names). Turn on “Full access” in the aibar menu to allow."
+                events.append(.blocked(Array(Set(denials.compactMap { $0["tool_name"] as? String })).sorted()))
             }
-            return [.finished(ok: !(o["is_error"] as? Bool ?? false), text: text, session: o["session_id"] as? String)]
+            events.append(.finished(ok: !(o["is_error"] as? Bool ?? false), text: text, session: o["session_id"] as? String))
+            return events
         default:
             return []
         }
@@ -119,7 +122,7 @@ struct CodexHarness: Harness {
     }
     var iconApps: [String] { ["/Applications/Codex.app", "/Applications/ChatGPT.app"] }
 
-    func arguments(prompt: String, fullAccess: Bool, resume: String?) -> [String] {
+    func arguments(prompt: String, fullAccess: Bool, resume: String?, allowed: [String]) -> [String] {
         let access = fullAccess ? ["--dangerously-bypass-approvals-and-sandbox"] : ["-s", "workspace-write"]
         if let resume {
             // `exec resume` has no -s flag; set the sandbox through a config override instead.
@@ -154,7 +157,7 @@ struct CodexHarness: Harness {
 struct GeminiHarness: Harness {
     let id = "gemini", name = "Gemini CLI", binary = "gemini"
 
-    func arguments(prompt: String, fullAccess: Bool, resume: String?) -> [String] {
+    func arguments(prompt: String, fullAccess: Bool, resume: String?, allowed: [String]) -> [String] {
         var a = ["-p", prompt, "--output-format", "stream-json"]
         a += fullAccess ? ["--yolo"] : ["--approval-mode", "auto_edit"]
         if let resume { a += ["--resume", resume] }

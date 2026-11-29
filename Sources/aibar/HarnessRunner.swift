@@ -18,7 +18,7 @@ final class HarnessRunner {
         return ws
     }
 
-    func run(_ harness: Harness, prompt: String, fullAccess: Bool, resume: String?, cwd: URL) {
+    func run(_ harness: Harness, prompt: String, fullAccess: Bool, resume: String?, cwd: URL, allowed: [String] = []) {
         cancel()
         guard let exe = harness.executable else {
             onEvent?(.finished(ok: false, text: "\(harness.name) is not installed (looked for `\(harness.binary)`).", session: nil))
@@ -26,7 +26,7 @@ final class HarnessRunner {
         }
         let p = Process()
         p.executableURL = exe
-        p.arguments = harness.arguments(prompt: prompt, fullAccess: fullAccess, resume: resume)
+        p.arguments = harness.arguments(prompt: prompt, fullAccess: fullAccess, resume: resume, allowed: allowed)
         p.currentDirectoryURL = cwd
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = (type(of: harness).searchPath).joined(separator: ":")

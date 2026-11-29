@@ -22,6 +22,10 @@ final class BarModel: ObservableObject {
     }
 
     @Published var conversation: Conversation?
+    /// Tools Claude Code wanted but wasn't allowed to use in the last run.
+    @Published var blocked: [String] = []
+    /// The last run failed (offer a retry with full access for harnesses without per-tool approvals).
+    @Published var lastRunFailed = false
     let runner = HarnessRunner()
     var onChange: (() -> Void)?
     /// Set by the app delegate: shows the project / history menu under the field's chip.
@@ -58,12 +62,44 @@ final class BarModel: ObservableObject {
         }
         if !transcript.isEmpty { transcript += "\n\n" }
         transcript += "› \(prompt)\n\n"
+        start(prompt)
+    }
+
+    private func start(_ prompt: String, extraAllowed: [String] = [], forceFullAccess: Bool = false) {
+        blocked = []
+        lastRunFailed = false
         running = true
         status = "Starting \(harness.name)…"
         let cwd = URL(fileURLWithPath: conversation!.workingDirectory, isDirectory: true)
-        runner.run(harness, prompt: prompt, fullAccess: fullAccess, resume: session, cwd: cwd)
+        runner.run(harness, prompt: prompt, fullAccess: fullAccess || forceFullAccess, resume: session, cwd: cwd,
+                   allowed: Approvals.always(for: cwd.path) + extraAllowed)
         persist()
         onChange?()
+    }
+
+    // MARK: Approvals
+
+    private let continuePrompt = "The tools you needed are now allowed. Please continue with my previous request."
+
+    func allowOnce() {
+        guard conversation != nil, !blocked.isEmpty else { return }
+        let tools = blocked
+        transcript += "\n✓ Allowed once: \(tools.joined(separator: ", "))\n\n"
+        start(continuePrompt, extraAllowed: tools)
+    }
+
+    func allowAlways() {
+        guard let c = conversation, !blocked.isEmpty else { return }
+        let tools = blocked
+        Approvals.add(tools, for: c.workingDirectory)
+        transcript += "\n✓ Always allowed in \((c.workingDirectory as NSString).lastPathComponent): \(tools.joined(separator: ", "))\n\n"
+        start(continuePrompt)
+    }
+
+    func retryWithFullAccess() {
+        guard conversation != nil else { return }
+        transcript += "\n✓ Retrying once with full access\n\n"
+        start(session == nil ? (conversation?.title ?? continuePrompt) : continuePrompt, forceFullAccess: true)
     }
 
     /// Entry point for Spotlight / URL scheme: run a prompt in a fresh conversation.
@@ -127,9 +163,12 @@ final class BarModel: ObservableObject {
             transcript += "  ⏺ \(s)\n"
         case .text(let t):
             transcript += t
+        case .blocked(let tools):
+            blocked = tools
         case .finished(let ok, let text, let s):
             if let s { conversation?.session = s }
             running = false
+            lastRunFailed = !ok
             status = ""
             // Claude repeats the final message in `result`; only append it if we haven't streamed it.
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -137,8 +176,6 @@ final class BarModel: ObservableObject {
                 transcript += (ok ? "" : "✕ ") + trimmed + "\n"
             } else if !ok && trimmed.isEmpty {
                 transcript += "✕ Failed.\n"
-            } else if let r = trimmed.range(of: "⚠︎"), !transcript.contains(String(trimmed[r.lowerBound...])) {
-                transcript += String(trimmed[r.lowerBound...]) + "\n"
             }
             persist()
         }

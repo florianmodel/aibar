@@ -59,3 +59,19 @@ enum History {
 
     private static func sh(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
 }
+
+/// Per-folder "always allow" rules for Claude Code tools, chosen from the panel.
+enum Approvals {
+    private static let key = "approvals.alwaysAllowed"
+    private static var all: [String: [String]] {
+        get { UserDefaults.standard.dictionary(forKey: key) as? [String: [String]] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: key) }
+    }
+    static func always(for folder: String) -> [String] { all[folder] ?? [] }
+    static func add(_ tools: [String], for folder: String) {
+        var a = all
+        a[folder] = Array(Set((a[folder] ?? []) + tools)).sorted()
+        all = a
+    }
+    static func reset(for folder: String) { var a = all; a[folder] = nil; all = a }
+}

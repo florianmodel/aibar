@@ -55,7 +55,7 @@ final class DockLocator {
     private func debugDump(lists: [CGRect], entries: [(subrole: String, frame: CGRect)]) {
         var s = "lists: \(lists)\n"
         for e in entries { s += "\(e.subrole) \(e.frame)\n" }
-        guard s != lastDump else { return }
+        guard AppSettings.debugLogging, s != lastDump else { return }
         lastDump = s
         let url = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/aibar/dock-layout.txt")
