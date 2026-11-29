@@ -6,11 +6,11 @@ import AppKit
 
 @MainActor
 private func send(_ prompt: String, harness id: String?) throws -> String {
-    let harness = id.map(Harnesses.byID) ?? (NSApp.delegate as? AppDelegate)?.model.harness ?? Harnesses.all[0]
+    let harness = id.map(Harnesses.byID) ?? AppDelegate.shared?.model.harness ?? Harnesses.all[0]
     guard harness.isInstalled else {
         return "\(harness.name) isn't installed on this Mac."
     }
-    guard let delegate = NSApp.delegate as? AppDelegate else { return "aibar isn't running." }
+    guard let delegate = AppDelegate.shared else { return "aibar isn't running." }
     delegate.model.ask(prompt, harness: harness.id)
     delegate.showResult()
     return "Asked \(harness.name). Follow along above the Dock."

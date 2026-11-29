@@ -55,7 +55,7 @@ struct AibarFocusFilter: SetFocusFilterIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        guard let model = (NSApp.delegate as? AppDelegate)?.model else { return .result() }
+        guard let model = AppDelegate.shared?.model else { return .result() }
         let d = UserDefaults.standard
         if agent == nil && project == nil {
             // Focus ended (the system calls us with the filter cleared): restore.

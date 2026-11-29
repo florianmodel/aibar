@@ -75,7 +75,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var summoned = false            // opened with the hotkey: stay visible even if the Dock is hidden
     var hotKey: EventHotKeyRef?
 
+    /// The running delegate. With the SwiftUI lifecycle NSApp.delegate is SwiftUI's own object,
+    /// so intents and other entry points reach the app through this.
+    static private(set) weak var shared: AppDelegate?
+
     func applicationDidFinishLaunching(_ note: Notification) {
+        AppDelegate.shared = self
+        NSApp.setActivationPolicy(.accessory)
         fieldPanel = makePanel(FieldView(model: model) { [weak self] f in
             self?.fieldFocused = f
             self?.relayout(force: true)
@@ -482,8 +488,3 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 }
 
-let app = NSApplication.shared
-let delegate = AppDelegate()
-app.delegate = delegate
-app.setActivationPolicy(.accessory)
-app.run()
