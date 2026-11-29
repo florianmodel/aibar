@@ -30,6 +30,7 @@ struct FieldView: View {
     @ObservedObject var model: BarModel
     @FocusState private var focused: Bool
     @State private var dropTargeted = false
+    @State private var pulse: Double = 1
     var onFocusChange: (Bool) -> Void
 
     private var font: CGFloat { max(11, model.tileSize * 0.38) }
@@ -43,6 +44,7 @@ struct FieldView: View {
     var body: some View {
         HStack(spacing: font * 0.55) {
             agentButton
+            statusChip
             inputArea
             projectChip
             trailingIcons
@@ -55,7 +57,7 @@ struct FieldView: View {
         // Drop files or folders onto the field to mention their paths in the request.
         .onDrop(of: [.fileURL], isTargeted: $dropTargeted, perform: handleDrop)
         .overlay { if dropTargeted { Capsule().strokeBorder(Color.accentColor, lineWidth: 2) } }
-        .onChange(of: focused) { _, f in onFocusChange(f) }
+        .onChange(of: focused) { _, f in onFocusChange(f); if f { model.markSeen() } }
         .onReceive(NotificationCenter.default.publisher(for: .aibarFocusField)) { _ in focused = true }
         .onReceive(NotificationCenter.default.publisher(for: .aibarBlurField)) { _ in focused = false }
     }
@@ -74,6 +76,36 @@ struct FieldView: View {
         }
         .buttonStyle(.plain)
         .help("\(model.harness.name) — click to switch agent")
+    }
+
+    /// Running / needs approval / done / failed, at a glance even when the chat panel is closed.
+    @ViewBuilder private var statusChip: some View {
+        let state = model.agentState
+        if state != .idle {
+            let (label, color): (String, Color) = switch state {
+            case .working: ("Working", .blue)
+            case .needsApproval: ("Approve", .orange)
+            case .done: ("Done", .green)
+            case .failed: ("Failed", .red)
+            case .idle: ("", .clear)
+            }
+            Button { focused = true; model.markSeen() } label: {
+                HStack(spacing: font * 0.3) {
+                    Circle().fill(color).frame(width: font * 0.45, height: font * 0.45)
+                        .opacity(state == .working ? pulse : 1)
+                    Text(label)
+                }
+                .font(.system(size: font * 0.7, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.9))
+                .padding(.horizontal, font * 0.45)
+                .padding(.vertical, font * 0.15)
+                .background(Capsule().fill(color.opacity(0.22)))
+                .fixedSize()
+            }
+            .buttonStyle(.plain)
+            .help(state == .needsApproval ? "The agent is waiting for your approval" : label)
+            .onAppear { withAnimation(.easeInOut(duration: 0.8).repeatForever()) { pulse = 0.35 } }
+        }
     }
 
     private var inputArea: some View {
@@ -190,6 +222,12 @@ struct ResultView: View {
                     Text("\(model.harness.name) · \(model.projectName)")
                 }
                 Spacer()
+                if !model.running, !model.lastAnswer.isEmpty {
+                    Button("Copy answer") { model.copyLastAnswer() }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.white.opacity(0.85))
+                    Text("·")
+                }
                 if !model.running, let c = model.conversation, c.session != nil {
                     Button("Open in Terminal") { History.openInTerminal(c) }
                         .buttonStyle(.plain)

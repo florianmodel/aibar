@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 final class BarModel: ObservableObject {
     @Published var input = ""
@@ -26,6 +27,27 @@ final class BarModel: ObservableObject {
     @Published var blocked: [String] = []
     /// The last run failed (offer a retry with full access for harnesses without per-tool approvals).
     @Published var lastRunFailed = false
+    /// The agent's reply from the latest run (for "Copy answer").
+    @Published var lastAnswer = ""
+    /// A finished run the user hasn't looked at yet (shown as "Done"/"Failed" in the status chip).
+    @Published var unseenResult = false
+
+    enum AgentState { case idle, working, needsApproval, done, failed }
+    var agentState: AgentState {
+        if running { return .working }
+        if !blocked.isEmpty { return .needsApproval }
+        if unseenResult { return lastRunFailed ? .failed : .done }
+        return .idle
+    }
+
+    func markSeen() { if unseenResult { unseenResult = false } }
+
+    func copyLastAnswer() {
+        let text = lastAnswer.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { NSSound.beep(); return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
     let runner = HarnessRunner()
     var onChange: (() -> Void)?
     /// Set by the app delegate: shows the project / history menu under the field's chip.
@@ -68,6 +90,8 @@ final class BarModel: ObservableObject {
     private func start(_ prompt: String, extraAllowed: [String] = [], forceFullAccess: Bool = false) {
         blocked = []
         lastRunFailed = false
+        lastAnswer = ""
+        unseenResult = false
         running = true
         status = "Starting \(harness.name)…"
         let cwd = URL(fileURLWithPath: conversation!.workingDirectory, isDirectory: true)
@@ -128,6 +152,9 @@ final class BarModel: ObservableObject {
     func newConversation() {
         guard !running else { return }
         conversation = nil
+        blocked = []
+        lastAnswer = ""
+        unseenResult = false
         transcript = ""
         status = ""
         onChange?()
@@ -163,6 +190,7 @@ final class BarModel: ObservableObject {
             transcript += "  ⏺ \(s)\n"
         case .text(let t):
             transcript += t
+            lastAnswer += t
         case .blocked(let tools):
             blocked = tools
         case .finished(let ok, let text, let s):
@@ -177,6 +205,8 @@ final class BarModel: ObservableObject {
             } else if !ok && trimmed.isEmpty {
                 transcript += "✕ Failed.\n"
             }
+            if ok, !trimmed.isEmpty { lastAnswer = trimmed }   // the final message is the cleanest copy
+            unseenResult = true
             persist()
         }
         onChange?()
