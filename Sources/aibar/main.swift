@@ -7,13 +7,27 @@ final class KeyPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
+    /// Whether a click should also focus the prompt field (true only for the field's own panel).
+    var focusesField = false
+    /// Called for Esc when nothing inside the panel handled it (the chat panel uses this to close).
+    var onEscape: (() -> Void)?
+
     /// Take key focus on the very first click, even after the Dock hid and showed again.
     override func sendEvent(_ event: NSEvent) {
         if event.type == .leftMouseDown, !isKeyWindow {
             makeKey()
-            NotificationCenter.default.post(name: .aibarFocusField, object: self)
+            if focusesField { NotificationCenter.default.post(name: .aibarFocusField, object: self) }
+        }
+        // Esc reaches the panel even when selectable text has focus.
+        if event.type == .keyDown, event.keyCode == 53, let onEscape {
+            onEscape()
+            return
         }
         super.sendEvent(event)
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        if let onEscape { onEscape() } else { super.cancelOperation(sender) }
     }
 }
 
@@ -66,7 +80,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.fieldFocused = f
             self?.relayout(force: true)
         })
+        fieldPanel.focusesField = true
         resultPanel = makePanel(ResultView(model: model))
+        // Esc in the chat panel: stop a running task, otherwise close the conversation (it stays in history).
+        resultPanel.onEscape = { [weak self] in
+            guard let self else { return }
+            let wasRunning = self.model.running
+            self.model.dismiss()
+            if !wasRunning { self.resultPanel.resignKey() }
+        }
         resultPanel.hasShadow = true
         model.onChange = { [weak self] in self?.relayout(force: true) }
         model.showMenu = { [weak self] in self?.popUpProjectMenu() }
