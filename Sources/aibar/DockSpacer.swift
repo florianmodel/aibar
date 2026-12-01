@@ -6,11 +6,19 @@ enum DockSpacer {
     private static let domain = "com.apple.dock" as CFString
     private static let key = "persistent-apps" as CFString
     private static let countKey = "dockSpacerCount"
+    private static let wantedKey = "dockSpacerWanted"
     private static let marker = "aibar"   // stored in tile-data so we can find our tiles again
 
     static var installedCount: Int {
         get { UserDefaults.standard.integer(forKey: countKey) }
         set { UserDefaults.standard.set(newValue, forKey: countKey) }
+    }
+
+    /// Whether the user asked for room in the Dock. Survives quitting, which takes the
+    /// spacers out so the Dock has no hole while aibar isn't running.
+    static var wanted: Bool {
+        get { UserDefaults.standard.object(forKey: wantedKey) as? Bool ?? (installedCount > 0) }
+        set { UserDefaults.standard.set(newValue, forKey: wantedKey) }
     }
 
     private static func apps() -> [[String: Any]] {
@@ -27,11 +35,14 @@ enum DockSpacer {
         backup()
         CFPreferencesSetAppValue(key, tiles as CFArray, domain)
         CFPreferencesAppSynchronize(domain)
+        let minimized = MinimizedWindows.capture()
+        let oldDock = MinimizedWindows.dockPID
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
         p.arguments = ["Dock"]
         try? p.run()
         p.waitUntilExit()
+        MinimizedWindows.restore(minimized, oldDockPID: oldDock)
     }
 
     private static func backup() {
@@ -54,9 +65,12 @@ enum DockSpacer {
         }
         write(tiles)
         installedCount = count
+        wanted = true
     }
 
-    static func remove() {
+    /// `keepWanted`: quitting, not the user turning the room off; launch puts it back.
+    static func remove(keepWanted: Bool = false) {
+        wanted = keepWanted
         var tiles = apps()
         if tiles.contains(where: isOurs) {
             tiles.removeAll(where: isOurs)

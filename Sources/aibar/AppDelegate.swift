@@ -110,6 +110,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         setupStatusItem()
         registerHotKey()
         DockSpacer.verify()
+        // Quitting took the spacers out; put them back.
+        if DockSpacer.wanted && DockSpacer.installedCount == 0 { DockSpacer.install(count: AppSettings.spacerCount) }
 
         if !DockLocator.isTrusted { DockLocator.requestTrust() }
 
@@ -247,6 +249,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func showResult() { relayout(force: true) }
+
+    func applicationWillTerminate(_ note: Notification) {
+        // Don't leave a hole in the Dock while aibar isn't running.
+        if DockSpacer.installedCount > 0 { DockSpacer.remove(keepWanted: true) }
+    }
 
     /// aibar://ask?agent=codex&q=… — lets Raycast, Alfred, Shortcuts or scripts hand prompts over.
     func application(_ application: NSApplication, open urls: [URL]) {
