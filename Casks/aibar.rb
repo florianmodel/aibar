@@ -11,12 +11,14 @@ cask "aibar" do
 
   app "aibar.app"
 
+  # Quitting takes aibar's spacer tiles out of the Dock.
+  uninstall quit: "dev.aibar.app"
+
   caveats <<~EOS
     aibar finds its place in the Dock through the Accessibility API. Grant it in:
       System Settings > Privacy & Security > Accessibility
 
-    Before uninstalling, choose "Remove space from Dock" in the aibar menu
-    to restore your Dock.
+    Quitting aibar removes its space from the Dock; uninstalling quits it first.
   EOS
 
   zap trash: [
