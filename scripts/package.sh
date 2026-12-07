@@ -43,6 +43,8 @@ ln -s /Applications "$STAGE/Applications"
 rm -f "$DMG"
 hdiutil create -volname "aibar $VERSION" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
 rm -rf "$STAGE"
+# Sign the disk image too, so Gatekeeper can check the DMG itself before it is opened.
+[[ -n "${DEVELOPER_ID:-}" ]] && codesign --force --timestamp --sign "$DEVELOPER_ID" "$DMG"
 echo "Created $DMG"
 
 if [[ -n "${DEVELOPER_ID:-}" && -n "${NOTARY_PROFILE:-}" ]]; then
