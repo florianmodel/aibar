@@ -1,6 +1,6 @@
 cask "aibar" do
-  version "0.1"
-  sha256 "ba1a651bfb30a9ece683faa705459cfa6a1f353a2876a2b4a49e07bcc704d450"
+  version "0.2"
+  sha256 "833724452f851dc8d2cafd42d0a2e0d4f07174db8f34e4e28b218e6e9b041b0f"
 
   url "https://github.com/florianmodel/aibar/releases/download/v#{version}/aibar-#{version}.dmg"
   name "aibar"
