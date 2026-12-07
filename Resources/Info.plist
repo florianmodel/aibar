@@ -20,6 +20,6 @@
     <key>NSAppleEventsUsageDescription</key><string>aibar's agent may control other apps to carry out your requests.</string>
     <key>SUFeedURL</key><string>https://github.com/florianmodel/aibar/releases/latest/download/appcast.xml</string>
     <key>SUEnableAutomaticChecks</key><true/>
-    <key>SUPublicEDKey</key><string>REPLACE_WITH_PUBLIC_ED_KEY</string>
+    <key>SUPublicEDKey</key><string>N5U8QVNNOuepIdnATqHrdqxNDEwb/KVkSQWycY2lt2A=</string>
 </dict>
 </plist>
