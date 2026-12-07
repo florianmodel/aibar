@@ -1,6 +1,8 @@
 # aibar
 
-aibar is a small AI prompt field that lives inside the macOS Dock. Type a prompt, press Return, and it runs in a local agent CLI on your Mac: Claude Code, ChatGPT (Codex) or Gemini CLI. It sends prompts to the agent CLI you already have installed, which does the work in the project you pick.
+**Your existing coding agent, one keystroke from the Dock.**
+
+aibar is a small AI prompt field that lives inside the macOS Dock. Type a prompt, press Return, and it runs in a local agent CLI on your Mac: Claude Code, ChatGPT (Codex) or Gemini CLI. It sends prompts to the agent CLI you already have installed, which does the work in the folder you pick.
 
 ![aibar in the Dock: typing a prompt, Claude Code answering, switching to ChatGPT](docs/demo.gif)
 
@@ -8,21 +10,32 @@ aibar is a small AI prompt field that lives inside the macOS Dock. Type a prompt
 
 ## Features
 
-- Prompt field inside the Dock, next to your apps. It reserves room with Dock spacers, which you can undo from the menu.
+- Prompt field inside the Dock, next to your apps. It reserves room with Dock spacers.
 - Claude Code, ChatGPT (Codex, also found inside the ChatGPT app's bundled CLI) and Gemini CLI. Click the agent icon to switch.
-- Per-agent projects from your Claude and Codex history, shown as a folder chip
-- Status chip: Working, Approve, Done or Failed
+- Folders per agent: the folder menu lists that agent's recent folders, taken from its own history (Claude and Codex). Each agent remembers its own folder.
+- Chat panel for the answer. The header has Open in (Claude, ChatGPT or Terminal), Stop, Minimize and Close. Tool steps are collapsed under "N steps". The footer shows the agent and folder, and Return follows up.
+- Status chip: Working, Approve, Done or Failed. Click it to bring a minimized panel back.
 - Approvals: when the agent is blocked from a tool, allow it once or always for that folder. You can also retry with full access.
-- Conversation history with resume, and "Open in Terminal" to continue a conversation there
-- "Copy answer" for the agent's last reply
+- Conversation history with resume. A conversation opens in the agent's own app: Claude desktop via `claude://resume`, ChatGPT/Codex via `codex://threads/<id>`. Without a matching app (for example Gemini CLI), it opens in Terminal.
 - Dictation (mic button, uses macOS Dictation); drag files onto the field to insert their paths
 - Spotlight and Shortcuts actions: "Ask Claude Code", "Ask ChatGPT", "Ask Gemini"
-- Focus filter: pick the agent and project for each macOS Focus
+- Focus filter: pick the agent and folder for each macOS Focus
 - URL scheme: `aibar://ask?agent=codex&q=…`
 - Global shortcut: ⌃⌥Space by default, configurable
 - Settings: shortcut, number of Dock spaces, launch at login
-- Setup guide on first run: Accessibility, room in the Dock, and an agent
+- Setup guide on first run: Accessibility, room in the Dock, an agent, and a launch-at-login toggle
+- Menu bar item "Copy Diagnostics" for bug reports
+- Clearer error states when the agent is not installed, not logged in, or times out
 - Automatic updates with Sparkle
+
+## The Dock space
+
+aibar makes room in the Dock with spacer tiles.
+
+- Quitting aibar removes the space, so the Dock never shows an empty hole. Launching it restores the space.
+- Hold ⌥ while choosing Quit ("Quit and Keep Space") to leave the space in place.
+- Each change restarts the Dock once, so the Dock flickers for a moment when you quit or launch.
+- "Remove space from Dock" and "Make room in Dock" in the menu do the same by hand.
 
 ## Requirements
 
@@ -49,7 +62,23 @@ The script signs the app with the first identity it finds, in this order:
 
 aibar needs **Accessibility** access to find the Dock and reserve room in it. Grant it in System Settings > Privacy & Security > Accessibility.
 
-**Full access** is an agent setting. When it is on, the agent runs without permission checks, so it can edit files and run commands in the chosen project without asking.
+**Full access** is off by default. Turning it on (menu: "Full access (no permission checks)", after a confirmation) starts the agent CLI with its checks disabled: `--permission-mode bypassPermissions` for Claude Code, `--dangerously-bypass-approvals-and-sandbox` for Codex and `--yolo` for Gemini CLI. The agent can then run any command and change any file your user account can, not only in the chosen folder, without asking. Text the agent reads from web pages or files could steer it. Without full access, Claude Code can read and search freely and edit files in the folder, Codex runs sandboxed to the workspace, and anything else blocked shows an Approve prompt. Turn it off again when you no longer need it.
+
+## Troubleshooting
+
+**The Dock space looks empty.** That is the room reserved for the field. If the field is not drawn on it, see the next item. To get rid of the space, choose "Remove space from Dock".
+
+**The field isn't in the Dock.**
+1. Check that aibar is running (menu bar item) and that Accessibility is granted (below).
+2. Choose "Make room in Dock" in the aibar menu. The Dock restarts once.
+3. If the Dock is hidden or on the side, make sure it is visible once, then try again.
+4. Still missing: quit and relaunch aibar.
+
+**Accessibility.** aibar finds the Dock through the Accessibility API. Open System Settings > Privacy & Security > Accessibility and turn aibar on. If it is on but nothing works, for example after rebuilding or replacing the app, remove aibar from the list with the minus button, add it again, and relaunch.
+
+**The agent isn't logged in.** aibar runs the CLI as is, so log in with the agent itself: run `claude` or `codex login` or `gemini` once in Terminal (or sign in to the ChatGPT app for Codex), then try again.
+
+**Filing a bug.** Choose "Copy Diagnostics" in the aibar menu, then open a [bug report](https://github.com/florianmodel/aibar/issues/new?template=bug_report.yml) and paste the output. Add what you did, what you expected and what happened.
 
 ## Privacy
 
@@ -57,7 +86,7 @@ aibar has no server and sends nothing itself. Prompts go only to the agent CLI y
 
 ## Uninstall
 
-1. Choose **Remove space from Dock** in the aibar menu to restore your Dock.
+1. Choose **Remove space from Dock** in the aibar menu to restore your Dock (quitting normally removes it too).
 2. Quit aibar.
 3. Delete `aibar.app` from Applications.
 4. Optional: delete `~/Library/Application Support/aibar` and `~/Library/Preferences/dev.aibar.app.plist`.

@@ -30,9 +30,46 @@ enum DockSpacer {
         return (CFPreferencesCopyAppValue(key, domain) as? [[String: Any]]) ?? []
     }
 
-    private static func isOurs(_ tile: [String: Any]) -> Bool {
+    static func isOurs(_ tile: [String: Any]) -> Bool {
         guard let t = tile["tile-type"] as? String, t.hasSuffix("spacer-tile") else { return false }
         return (tile["tile-data"] as? [String: Any])?[marker] != nil
+    }
+
+    private static func isSpacer(_ tile: [String: Any]) -> Bool {
+        (tile["tile-type"] as? String)?.hasSuffix("spacer-tile") == true
+    }
+
+    // Pure tile-list logic (no preferences, no Dock restart); unit-tested.
+
+    /// `tiles` without any aibar spacers, plus `count` new ones at the end.
+    static func tilesByInstalling(_ count: Int, into tiles: [[String: Any]]) -> [[String: Any]] {
+        var out = tiles.filter { !isOurs($0) }
+        for _ in 0..<max(count, 0) {
+            out.append(["tile-type": "spacer-tile", "tile-data": [marker: 1]])
+        }
+        return out
+    }
+
+    /// `tiles` without aibar's spacers. If the Dock stripped the marker, drops up to
+    /// `installedCount` trailing spacer tiles instead.
+    static func tilesByRemoving(from tiles: [[String: Any]], installedCount: Int) -> [[String: Any]] {
+        var out = tiles
+        if out.contains(where: isOurs) {
+            out.removeAll(where: isOurs)
+        } else {
+            var n = installedCount
+            while n > 0, let last = out.last, isSpacer(last) {
+                out.removeLast(); n -= 1
+            }
+        }
+        return out
+    }
+
+    /// What `installedCount` should be given the tiles actually in the Dock: unchanged while our
+    /// marked tiles are there, else the number of trailing spacers (the Dock stripped the marker).
+    static func verifiedCount(_ installedCount: Int, tiles: [[String: Any]]) -> Int {
+        guard installedCount > 0, !tiles.contains(where: isOurs) else { return installedCount }
+        return tiles.reversed().prefix { isSpacer($0) }.count
     }
 
     private static func write(_ tiles: [[String: Any]]) {
@@ -63,11 +100,7 @@ enum DockSpacer {
 
     /// Appends `count` spacers at the end of the pinned apps (replacing any previous aibar spacers).
     static func install(count: Int) {
-        var tiles = apps().filter { !isOurs($0) }
-        for _ in 0..<count {
-            tiles.append(["tile-type": "spacer-tile", "tile-data": [marker: 1]])
-        }
-        write(tiles)
+        write(tilesByInstalling(count, into: apps()))
         installedCount = count
         wanted = true
     }
@@ -75,31 +108,27 @@ enum DockSpacer {
     /// `keepWanted`: quitting, not the user turning the room off; launch puts it back.
     static func remove(keepWanted: Bool = false) {
         wanted = keepWanted
-        var tiles = apps()
-        if tiles.contains(where: isOurs) {
-            tiles.removeAll(where: isOurs)
-        } else {
-            // Marker was stripped by the Dock: drop up to `installedCount` trailing spacers.
-            var n = installedCount
-            while n > 0, let last = tiles.last, (last["tile-type"] as? String)?.hasSuffix("spacer-tile") == true {
-                tiles.removeLast(); n -= 1
-            }
-        }
-        write(tiles)
+        write(tilesByRemoving(from: apps(), installedCount: installedCount))
         installedCount = 0
     }
 
     /// Quitting took the spacers out; put them back.
     static func restoreIfWanted() {
-        if wanted && installedCount == 0 { install(count: AppSettings.spacerCount) }
+        if wanted && installedCount == 0 && !dockIsVertical { install(count: AppSettings.spacerCount) }
+    }
+
+    /// A Dock on the left or right has no room for the field (it floats instead), so spacers there
+    /// would only leave a hole between the icons.
+    static var dockIsVertical: Bool {
+        CFPreferencesAppSynchronize(domain)
+        let o = CFPreferencesCopyAppValue("orientation" as CFString, domain) as? String
+        return o == "left" || o == "right"
     }
 
     /// The Dock may strip unknown tile-data keys; reconcile with what is actually there.
     static func verify() {
-        if installedCount > 0 && !apps().contains(where: isOurs) {
-            // Fall back to counting trailing spacers.
-            let trailing = apps().reversed().prefix { ($0["tile-type"] as? String)?.hasSuffix("spacer-tile") == true }.count
-            installedCount = trailing
-        }
+        let tiles = apps()
+        let n = verifiedCount(installedCount, tiles: tiles)
+        if n != installedCount { installedCount = n }
     }
 }

@@ -14,7 +14,7 @@ final class BarModel: ObservableObject {
             guard oldValue != harnessID else { return }
             newConversation()
             // Each agent keeps its own folder: switching brings back the one last used with it.
-            let folder = Self.rememberedProject(for: harnessID)
+            let folder = rememberedProject(for: harnessID)
             if folder != projectPath { projectPath = folder }
         }
     }
@@ -32,18 +32,39 @@ final class BarModel: ObservableObject {
 
     /// The folder last selected with this agent; the first time, the folder it was last used in
     /// (from its own history), else no project.
-    private static func rememberedProject(for harnessID: String) -> String? {
+    private func rememberedProject(for harnessID: String) -> String? {
         if let saved = UserDefaults.standard.string(forKey: "project.\(harnessID)") {
-            return saved.isEmpty ? nil : saved
+            return saved.isEmpty ? nil : existingFolder(saved)
         }
-        return Projects.recent(for: harnessID).first?.path
+        return Projects.recent(for: harnessID).first.flatMap { existingFolder($0.path) }
     }
+
+    private static func isFolder(_ path: String) -> Bool {
+        var d: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &d) && d.boolValue
+    }
+
+    /// The folder if it still exists; otherwise nil, and the next request says it fell back to No project.
+    private func existingFolder(_ path: String) -> String? {
+        if Self.isFolder(path) { return path }
+        folderNotice = Self.folderNotice(path)
+        return nil
+    }
+
+    private static func folderNotice(_ path: String) -> String {
+        "The folder “\((path as NSString).lastPathComponent)” no longer exists, so aibar switched to No project."
+    }
+    /// Said at the top of the next request's transcript.
+    private var folderNotice: String?
 
     @Published var conversation: Conversation?
     /// Tools Claude Code wanted but wasn't allowed to use in the last run.
     @Published var blocked: [String] = []
     /// The last run failed (offer a retry with full access for harnesses without per-tool approvals).
     @Published var lastRunFailed = false
+    /// Why the last run failed, with a next step (login, install, retry...); nil when it succeeded.
+    @Published var failure: RunFailure?
+    private var lastPrompt: String?
     /// The agent's reply from the latest run (read aloud when enabled).
     @Published var lastAnswer = ""
     /// A finished run the user hasn't looked at yet (shown as "Done"/"Failed" in the status chip).
@@ -91,6 +112,12 @@ final class BarModel: ObservableObject {
         harnessID = UserDefaults.standard.string(forKey: "harness") ?? "claude"
         fullAccess = UserDefaults.standard.bool(forKey: "fullAccess")
         projectPath = UserDefaults.standard.string(forKey: "project")
+        if let p = projectPath, !Self.isFolder(p) {
+            projectPath = nil
+            folderNotice = Self.folderNotice(p)
+            UserDefaults.standard.set(nil, forKey: "project")
+            UserDefaults.standard.set("", forKey: "project.\(harnessID)")
+        }
         // didSet doesn't run in init: record the starting folder for the starting agent.
         if UserDefaults.standard.string(forKey: "project.\(harnessID)") == nil {
             UserDefaults.standard.set(projectPath ?? "", forKey: "project.\(harnessID)")
@@ -103,12 +130,27 @@ final class BarModel: ObservableObject {
         guard !prompt.isEmpty else { return }
         if let h = harnessOverride, h != harnessID { harnessID = h }
         input = ""
+        var notice = folderNotice
+        folderNotice = nil
+        // The project (or this conversation's folder) was deleted or moved since it was chosen.
+        if let p = projectPath, !Self.isFolder(p) {
+            notice = Self.folderNotice(p)
+            projectPath = nil               // starts a fresh conversation
+        }
+        if let c = conversation, !Self.isFolder(c.workingDirectory) {
+            notice = Self.folderNotice(c.workingDirectory)
+            conversation = nil
+            transcript = ""
+            steps = []
+        }
         if conversation == nil {
             conversation = Conversation(harnessID: harnessID, session: nil, projectPath: projectPath,
                                         workingDirectory: workingDirectory.path,
                                         title: String(prompt.prefix(80)), transcript: "", updated: Date())
         }
         if !transcript.isEmpty { transcript += "\n\n" }
+        if let notice { transcript += "ℹ︎ \(notice)\n\n" }
+        lastPrompt = prompt
         transcript += "› \(prompt)\n\n"
         panelHidden = false
         start(prompt)
@@ -118,6 +160,7 @@ final class BarModel: ObservableObject {
         Speaker.shared.stop()
         blocked = []
         lastRunFailed = false
+        failure = nil
         lastAnswer = ""
         steps = []
         pendingText = ""
@@ -149,6 +192,19 @@ final class BarModel: ObservableObject {
         transcript += "\n✓ Always allowed in \((c.workingDirectory as NSString).lastPathComponent): \(tools.joined(separator: ", "))\n\n"
         start(continuePrompt)
     }
+
+    /// Run the last request again (after logging in, or after a stall).
+    func retryLastPrompt() {
+        guard conversation != nil, let p = lastPrompt else { return }
+        transcript += "\n↻ Trying again\n\n"
+        start(p)
+    }
+
+    /// Next step for a failure: sign in through Terminal.
+    func openLogin() { harness.openLogin() }
+    func openInstallPage() { NSWorkspace.shared.open(harness.installURL) }
+    func chooseAnotherAgent() { showHarnessMenu?() }
+    func useNoProject() { projectPath = nil }
 
     func retryWithFullAccess() {
         guard conversation != nil else { return }
@@ -191,6 +247,7 @@ final class BarModel: ObservableObject {
         guard !running else { return }
         conversation = nil
         blocked = []
+        failure = nil
         lastAnswer = ""
         unseenResult = false
         transcript = ""
@@ -208,6 +265,7 @@ final class BarModel: ObservableObject {
         if harnessID != target.harnessID { harnessID = target.harnessID }
         if projectPath != target.projectPath { projectPath = target.projectPath }
         conversation = target
+        failure = nil
         transcript = target.transcript
         steps = []
         pendingText = ""
@@ -237,6 +295,10 @@ final class BarModel: ObservableObject {
             pendingText += t
         case .blocked(let tools):
             blocked = tools
+        case .failure(let f):
+            failure = f
+            // Nothing ran: give the request back so it can go to another agent.
+            if f.kind == .notInstalled, input.isEmpty, let p = lastPrompt { input = p }
         case .finished(let ok, let text, let s):
             if let s { conversation?.session = s }
             running = false

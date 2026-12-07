@@ -81,7 +81,7 @@ struct FieldView: View {
             case .working: ("Working", .blue)
             case .needsApproval: ("Approve", .orange)
             case .done: ("Done", .green)
-            case .failed: ("Failed", .red)
+            case .failed: (model.failure?.chipLabel ?? "Failed", .red)
             case .idle: ("", .clear)
             }
             Button { focused = true; model.showPanel() } label: {
@@ -98,7 +98,8 @@ struct FieldView: View {
                 .fixedSize()
             }
             .buttonStyle(.plain)
-            .help(state == .needsApproval ? "The agent is waiting for your approval" : label)
+            .help(state == .needsApproval ? "The agent is waiting for your approval"
+                  : (state == .failed ? (model.failure?.message ?? label) : label))
             .onAppear { withAnimation(.easeInOut(duration: 0.8).repeatForever()) { pulse = 0.35 } }
         }
     }
@@ -267,8 +268,14 @@ struct ResultView: View {
                 }
                 .onChange(of: model.transcript) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
             }
-            if !model.running && (!model.blocked.isEmpty || (model.lastRunFailed && model.session != nil)) {
-                ApprovalBar(model: model)
+            if !model.running {
+                if !model.blocked.isEmpty {
+                    ApprovalBar(model: model)
+                } else if model.lastRunFailed, let f = model.failure {
+                    FailureBar(model: model, failure: f)
+                } else if model.lastRunFailed && model.session != nil {
+                    ApprovalBar(model: model)
+                }
             }
             Divider().opacity(0.4)
             HStack(spacing: 8) {
@@ -319,6 +326,80 @@ struct ApprovalBar: View {
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.orange.opacity(0.08))
+    }
+}
+
+/// Shown when a run failed: the next step for the cause (log in, install, choose another agent, retry),
+/// plus the last stderr lines collapsed.
+struct FailureBar: View {
+    @ObservedObject var model: BarModel
+    let failure: RunFailure
+    @State private var showDetail = false
+
+    private var symbol: String {
+        switch failure.kind {
+        case .notInstalled: return "arrow.down.circle.fill"
+        case .notLoggedIn: return "person.crop.circle.badge.exclamationmark"
+        case .stalled: return "clock.badge.exclamationmark"
+        case .missingFolder: return "folder.badge.questionmark"
+        case .error: return "exclamationmark.triangle.fill"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol).foregroundStyle(.red)
+                Text(failure.message).font(.system(size: 12, weight: .medium)).textSelection(.enabled)
+            }
+            HStack(spacing: 8) {
+                switch failure.kind {
+                case .notInstalled:
+                    Button("Get \(model.harness.name)") { model.openInstallPage() }.keyboardShortcut(.defaultAction)
+                    Button("Choose another agent") { model.chooseAnotherAgent() }
+                case .notLoggedIn:
+                    Button("Open Terminal to log in") { model.openLogin() }.keyboardShortcut(.defaultAction)
+                    Button("Try again") { model.retryLastPrompt() }
+                    Button("Choose another agent") { model.chooseAnotherAgent() }
+                case .stalled:
+                    Button("Try again") { model.retryLastPrompt() }.keyboardShortcut(.defaultAction)
+                    Button("Choose another agent") { model.chooseAnotherAgent() }
+                case .missingFolder:
+                    Button("Use No project") { model.useNoProject() }.keyboardShortcut(.defaultAction)
+                case .error:
+                    Button("Try again") { model.retryLastPrompt() }
+                    if model.session != nil && !model.fullAccess {
+                        Button("Retry with full access") { model.retryWithFullAccess() }
+                    }
+                    Button("Choose another agent") { model.chooseAnotherAgent() }
+                }
+            }
+            .controlSize(.small)
+            if !failure.detail.isEmpty {
+                Button { showDetail.toggle() } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold))
+                            .rotationEffect(.degrees(showDetail ? 90 : 0))
+                        Text("Details")
+                    }
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                if showDetail {
+                    Text(failure.detail)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.leading, 12)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.red.opacity(0.08))
     }
 }
 

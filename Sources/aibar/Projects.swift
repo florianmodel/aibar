@@ -9,7 +9,11 @@ struct Project: Hashable {
 }
 
 enum Projects {
-    private static let home = FileManager.default.homeDirectoryForCurrentUser.path
+    /// Where ~/.claude and ~/.codex are looked up. Tests point this at a fixture folder.
+    static var root: URL = FileManager.default.homeDirectoryForCurrentUser {
+        didSet { cache = [:]; sessionCache = [:] }
+    }
+    private static var home: String { root.path }
     private static var cache: [String: (date: Date, list: [Project])] = [:]
 
     /// Recent project folders for one agent, newest first: Claude Code's from ~/.claude,
@@ -35,7 +39,7 @@ enum Projects {
         return Array(list.prefix(limit))
     }
 
-    private static func isUseful(_ path: String) -> Bool {
+    static func isUseful(_ path: String) -> Bool {
         guard path != home, !path.hasPrefix("/private/"), !path.hasPrefix("/tmp"),
               !path.contains("/Library/Application Support/aibar"),
               // Claude's desktop app creates a throwaway folder per chat, like Codex below.
@@ -53,7 +57,7 @@ enum Projects {
 
     /// Calls `body` with each line of a JSONL file until it returns true or `maxBytes` are read.
     /// Lines can be megabytes long (a pasted screenshot), so it reads in chunks rather than a fixed head.
-    private static func forEachLine(_ url: URL, maxBytes: Int = 8_000_000, _ body: (Data) -> Bool) {
+    static func forEachLine(_ url: URL, maxBytes: Int = 8_000_000, _ body: (Data) -> Bool) {
         guard let h = try? FileHandle(forReadingFrom: url) else { return }
         defer { try? h.close() }
         var buffer = Data(), read = 0
@@ -87,8 +91,8 @@ enum Projects {
     }
 
     /// ~/.claude/projects/<encoded-path>/<session>.jsonl — the real path is in each record's "cwd".
-    private static func claudeProjects() -> [(String, Date)] {
-        let root = URL(fileURLWithPath: home).appendingPathComponent(".claude/projects")
+    static func claudeProjects() -> [(String, Date)] {
+        let root = root.appendingPathComponent(".claude/projects")
         let dirs = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
         return dirs.compactMap { dir in
             let files = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
@@ -103,7 +107,7 @@ enum Projects {
 
     /// ~/.codex/sessions/YYYY/MM/DD/*.jsonl, newest first.
     private static func codexSessionFiles(limit: Int) -> [(URL, Date)] {
-        let root = URL(fileURLWithPath: home).appendingPathComponent(".codex/sessions")
+        let root = root.appendingPathComponent(".codex/sessions")
         guard let e = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.contentModificationDateKey]) else { return [] }
         var files: [(URL, Date)] = []
         for case let u as URL in e where u.pathExtension == "jsonl" { files.append((u, mtime(u))) }
@@ -111,7 +115,7 @@ enum Projects {
     }
 
     /// First line is session_meta with "cwd". Newest 300 files only.
-    private static func codexProjects() -> [(String, Date)] {
+    static func codexProjects() -> [(String, Date)] {
         codexSessionFiles(limit: 300).compactMap { u, d in codexMeta(u).map { ($0.cwd, d) } }
     }
 
@@ -173,8 +177,8 @@ enum Projects {
         return t
     }
 
-    private static func claudeSessions(limit: Int) -> [Conversation] {
-        let root = URL(fileURLWithPath: home).appendingPathComponent(".claude/projects")
+    static func claudeSessions(limit: Int) -> [Conversation] {
+        let root = root.appendingPathComponent(".claude/projects")
         let dirs = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
         let files = dirs.flatMap { dir in
             ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
@@ -201,10 +205,10 @@ enum Projects {
         return out
     }
 
-    private static func codexSessions(limit: Int) -> [Conversation] {
+    static func codexSessions(limit: Int) -> [Conversation] {
         // Codex names its threads in session_index.jsonl (one line per rename; the last one wins).
         var names: [String: String] = [:]
-        forEachLine(URL(fileURLWithPath: home).appendingPathComponent(".codex/session_index.jsonl"), maxBytes: 20_000_000) { line in
+        forEachLine(root.appendingPathComponent(".codex/session_index.jsonl"), maxBytes: 20_000_000) { line in
             if let o = json(line), let id = o["id"] as? String, let n = o["thread_name"] as? String { names[id] = n }
             return false
         }

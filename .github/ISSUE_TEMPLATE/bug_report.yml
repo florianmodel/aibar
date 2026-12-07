@@ -1,0 +1,35 @@
+name: Bug report
+description: Something in aibar does not work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: Choose "Copy Diagnostics" in the aibar menu and paste the output here. Check it for anything private first.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Pick Codex and a folder
+        2. Type a prompt and press Return
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual
+      description: What happened instead. Screenshots are welcome.
+    validations:
+      required: true

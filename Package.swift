@@ -18,6 +18,7 @@ let package = Package(
                 // Sparkle.framework lives in aibar.app/Contents/Frameworks
                 .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])
             ]
-        )
+        ),
+        .testTarget(name: "aibarTests", dependencies: ["aibar"], path: "Tests/aibarTests", swiftSettings: [.swiftLanguageMode(.v5)])
     ]
 )

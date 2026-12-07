@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>aibar: your coding agent, one keystroke from the Dock</title>
+<meta name="description" content="aibar is an AI prompt field inside the macOS Dock. It runs Claude Code, ChatGPT (Codex) or Gemini CLI on your Mac.">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--bg:#0b0d1a;--card:rgba(255,255,255,.06);--line:rgba(255,255,255,.12);--text:rgba(255,255,255,.92);--dim:rgba(255,255,255,.62);--blue:#0a84ff}
+html{background:var(--bg)}
+body{font-family:-apple-system,"SF Pro Text",system-ui,sans-serif;-webkit-font-smoothing:antialiased;color:var(--text);line-height:1.55;
+ background:radial-gradient(ellipse 60% 40% at 30% 0,rgba(120,92,255,.28),transparent 70%),radial-gradient(ellipse 50% 40% at 80% 10%,rgba(40,90,230,.25),transparent 70%),var(--bg)}
+main{max-width:960px;margin:0 auto;padding:72px 24px 48px}
+h1{font-size:clamp(34px,6vw,56px);line-height:1.08;letter-spacing:-.02em;font-weight:700;max-width:14em}
+.lead{margin-top:18px;font-size:19px;color:var(--dim);max-width:36em}
+.cta{margin-top:30px;display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+.btn{display:inline-block;padding:12px 22px;border-radius:999px;background:var(--blue);color:#fff;font-weight:600;text-decoration:none;font-size:16px}
+.btn:hover{background:#2b95ff}
+.note{color:var(--dim);font-size:14px}
+.demo{margin-top:48px;border-radius:18px;overflow:hidden;border:1px solid var(--line);box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.demo img{display:block;width:100%;height:auto}
+.cap{margin-top:10px;font-size:13px;color:var(--dim)}
+h2{margin-top:64px;font-size:24px;letter-spacing:-.01em}
+.feats{margin-top:20px;display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:16px}
+.card{padding:20px;border-radius:16px;background:var(--card);border:1px solid var(--line)}
+.card h3{font-size:17px;margin-bottom:6px}
+.card p{color:var(--dim);font-size:15px}
+ul{margin:14px 0 0 20px;color:var(--dim)}li{margin:4px 0}
+pre{margin-top:14px;padding:16px 18px;border-radius:12px;background:rgba(0,0,0,.35);border:1px solid var(--line);overflow-x:auto;font:14px/1.5 ui-monospace,"SF Mono",Menlo,monospace;color:var(--text)}
+code{font-family:ui-monospace,"SF Mono",Menlo,monospace;font-size:.92em}
+p.t{margin-top:12px;color:var(--dim)}
+a{color:#6db3ff}
+footer{margin-top:72px;padding-top:20px;border-top:1px solid var(--line);color:var(--dim);font-size:14px}
+</style></head><body><main>
+<h1>Your existing coding agent, one keystroke from the Dock.</h1>
+<p class="lead">aibar is a prompt field that sits inside the macOS Dock. Type, press Return, and your local Claude Code, ChatGPT (Codex) or Gemini CLI does the work in the folder you pick.</p>
+<div class="cta">
+ <a class="btn" href="https://github.com/florianmodel/aibar/releases/latest">Download for macOS</a>
+ <span class="note">Free, MIT licensed. Apple silicon, macOS 14 or later.</span>
+</div>
+<div class="demo"><img src="../demo.gif" alt="aibar in the Dock: typing a prompt, Claude Code answering, switching to ChatGPT"></div>
+<p class="cap">Typing a prompt, Claude Code answering, switching to ChatGPT.</p>
+
+<h2>Key features</h2>
+<div class="feats">
+ <div class="card"><h3>In the Dock, not in the way</h3><p>The field reserves room next to your apps. A global shortcut (⌃⌥Space) focuses it from anywhere.</p></div>
+ <div class="card"><h3>The agent you already use</h3><p>Switch between Claude Code, ChatGPT (Codex) and Gemini CLI with one click. Each agent remembers its own folder and recent conversations.</p></div>
+ <div class="card"><h3>Chat panel and hand-off</h3><p>Follow up in a small panel, approve blocked tools once or always per folder, or open the conversation in Claude or ChatGPT.</p></div>
+</div>
+
+<h2>Requirements</h2>
+<ul>
+ <li>A Mac with Apple silicon (M1 or later)</li>
+ <li>macOS 14 (Sonoma) or later</li>
+ <li>At least one agent: a Claude Code, Codex or Gemini CLI install, or the ChatGPT app</li>
+ <li>Accessibility permission, so aibar can find the Dock</li>
+</ul>
+
+<h2>Install</h2>
+<p class="t">Download the DMG from the <a href="https://github.com/florianmodel/aibar/releases/latest">latest release</a>, or use Homebrew:</p>
+<pre>brew install --cask florianmodel/aibar/aibar</pre>
+
+<h2>Privacy</h2>
+<p class="t">aibar has no server and sends nothing itself. Prompts go only to the agent CLI you choose, and history stays on your Mac.</p>
+
+<footer><a href="https://github.com/florianmodel/aibar">GitHub</a> · MIT license</footer>
+</main></body></html>

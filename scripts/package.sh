@@ -28,7 +28,7 @@ if [[ -n "${DEVELOPER_ID:-}" ]]; then
   "${SIGN[@]}" "$SPB/Autoupdate"
   "${SIGN[@]}" "$SPB/Updater.app"
   "${SIGN[@]}" "$APP/Contents/Frameworks/Sparkle.framework"
-  "${SIGN[@]}" "$APP"
+  "${SIGN[@]}" --entitlements Resources/aibar.entitlements "$APP"
   codesign --verify --deep --strict "$APP"
 else
   echo "warning: DEVELOPER_ID is not set. The app keeps its local signature and the DMG will only run on this Mac (Gatekeeper will block it elsewhere)." >&2

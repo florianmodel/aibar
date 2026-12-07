@@ -7,6 +7,27 @@ enum HarnessEvent {
     case text(String)            // assistant prose
     case finished(ok: Bool, text: String, session: String?)
     case blocked([String])       // tools the agent wanted but wasn't allowed to use (sent before .finished)
+    case failure(RunFailure)     // why a run failed; sent right before the matching .finished(ok: false)
+}
+
+enum FailureKind { case notInstalled, notLoggedIn, stalled, missingFolder, error }
+
+/// A run that did not succeed, in words a first-time user can act on.
+struct RunFailure {
+    var kind: FailureKind
+    /// One line, already human ("Claude Code isn't logged in.").
+    var message: String
+    /// Last stderr lines (shown collapsed); empty when there is nothing useful.
+    var detail = ""
+
+    var chipLabel: String {
+        switch kind {
+        case .notInstalled: return "Not installed"
+        case .notLoggedIn: return "Log in"
+        case .stalled: return "Stalled"
+        case .missingFolder, .error: return "Failed"
+        }
+    }
 }
 
 /// A local AI CLI that can be driven headlessly.
@@ -21,6 +42,14 @@ protocol Harness {
     /// `allowed`: extra tools the user approved (Claude Code tool names); ignored by harnesses without per-tool rules.
     func arguments(prompt: String, fullAccess: Bool, resume: String?, allowed: [String]) -> [String]
     func parse(line: String) -> [HarnessEvent]
+    /// Arguments of the interactive sign-in, run in Terminal ("Open Terminal to log in").
+    var loginArguments: [String] { get }
+    /// Where to get the CLI when it isn't installed.
+    var installURL: URL { get }
+    /// Extra lowercase fragments of this CLI's "not signed in" output.
+    var authHints: [String] { get }
+    /// Exit status this CLI uses for authentication errors, if it has one.
+    var authExitCode: Int32? { get }
 }
 
 extension Harness {
@@ -31,6 +60,8 @@ extension Harness {
     }
     var bundledPaths: [String] { [] }
     var iconApps: [String] { [] }
+    var authHints: [String] { [] }
+    var authExitCode: Int32? { nil }
 
     /// The harness's brand icon from its desktop app, or a generic symbol.
     var icon: NSImage {
@@ -44,6 +75,57 @@ extension Harness {
         return candidates.lazy.map(URL.init(fileURLWithPath:)).first { FileManager.default.isExecutableFile(atPath: $0.path) }
     }
     var isInstalled: Bool { executable != nil }
+
+    /// Turns a failed run's final text, stderr and exit status into a short message plus next step.
+    func classify(text: String, stderr: String, exit: Int32?) -> RunFailure {
+        let clean = { (t: String) in
+            t.replacingOccurrences(of: "\u{1B}\\[[0-9;?]*[A-Za-z]", with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let out = clean(text), err = clean(stderr)
+        let hay = (out + "\n" + err).lowercased()
+        let common = ["not logged in", "run /login", "please log in", "please sign in", "not signed in",
+                      "not authenticated", "authentication required", "authentication failed", "authentication_failed",
+                      "failed to authenticate", "unauthenticated", "login required", "invalid api key",
+                      "invalid x-api-key", "missing bearer", "status 401", "401 unauthorized", "no credentials",
+                      "token has expired", "token expired", "invalid_grant", "refresh token", "codex login"]
+        if (hay.isEmpty ? false : (common + authHints).contains { hay.contains($0) }) || (authExitCode != nil && exit == authExitCode) {
+            return RunFailure(kind: .notLoggedIn, message: "\(name) isn't logged in.")
+        }
+        // Prefer the CLI's own one-line explanation; stderr becomes the collapsed detail.
+        var lines = out.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+        let errLines = err.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+        var message: String
+        if let first = lines.first {
+            message = first.count > 200 ? String(first.prefix(200)) + "…" : first
+            lines.removeFirst()
+        } else if let code = exit, code != 0 {
+            message = "\(name) stopped with an error (exit status \(code))."
+        } else {
+            message = "\(name) stopped with an error."
+        }
+        if exit == 127 || exit == 126 { message = "\(name) couldn't be started (exit status \(exit!))." }
+        let tail = (lines + errLines).suffix(8).map { $0.count > 300 ? String($0.prefix(300)) + "…" : $0 }
+        return RunFailure(kind: .error, message: message, detail: tail.joined(separator: "\n"))
+    }
+
+    /// Opens Terminal on this CLI's sign-in (a .command file, so no Automation permission is needed).
+    func openLogin() {
+        let shq = { (s: String) in "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        let cmd = ([executable?.path ?? binary] + loginArguments).map(shq).joined(separator: " ")
+        let path = Self.searchPath.joined(separator: ":")
+        let script = "#!/bin/zsh -l\nexport PATH=\(shq(path)):$PATH\nclear\necho 'Signing in to \(name)…'\n\(cmd)\necho\necho 'Done. You can close this window and go back to aibar.'\n"
+        let dir = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/aibar/handoff", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appendingPathComponent("login-\(id).command")
+        do {
+            try script.write(to: file, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+            let terminal = URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")
+            NSWorkspace.shared.open([file], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration())
+        } catch { NSSound.beep() }
+    }
 
     /// Fallback for harnesses whose output we don't understand: every line is prose.
     func plainParse(_ line: String) -> [HarnessEvent] {
@@ -68,6 +150,8 @@ private func summarize(tool: String, input: [String: Any]) -> String {
 struct ClaudeHarness: Harness {
     let id = "claude", name = "Claude Code", binary = "claude"
     var iconApps: [String] { ["/Applications/Claude.app"] }
+    var loginArguments: [String] { ["auth", "login"] }
+    var installURL: URL { URL(string: "https://docs.claude.com/en/docs/claude-code/setup")! }
 
     func arguments(prompt: String, fullAccess: Bool, resume: String?, allowed: [String]) -> [String] {
         var a = ["-p", prompt, "--output-format", "stream-json", "--verbose"]
@@ -121,6 +205,8 @@ struct CodexHarness: Harness {
          "/Applications/Codex.app/Contents/Resources/codex-cli/bin/codex"]
     }
     var iconApps: [String] { ["/Applications/Codex.app", "/Applications/ChatGPT.app"] }
+    var loginArguments: [String] { ["login"] }
+    var installURL: URL { URL(string: "https://developers.openai.com/codex/cli")! }
 
     func arguments(prompt: String, fullAccess: Bool, resume: String?, allowed: [String]) -> [String] {
         let access = fullAccess ? ["--dangerously-bypass-approvals-and-sandbox"] : ["-s", "workspace-write"]
@@ -145,8 +231,14 @@ struct CodexHarness: Harness {
             }
         }
         if type == "turn.completed" { return [.finished(ok: true, text: "", session: nil)] }
-        if type == "turn.failed" || type == "error" {
-            return [.finished(ok: false, text: (o["message"] as? String) ?? line, session: nil)]
+        // `error` events are often transient ("Reconnecting... 2/5"); `turn.failed` is the real end.
+        if type == "error" {
+            let m = (o["message"] as? String) ?? ""
+            return m.hasPrefix("Reconnecting") ? [.status("Reconnecting…")] : []
+        }
+        if type == "turn.failed" {
+            let m = ((o["error"] as? [String: Any])?["message"] as? String) ?? (o["message"] as? String) ?? ""
+            return [.finished(ok: false, text: m, session: nil)]
         }
         return []
     }
@@ -156,6 +248,11 @@ struct CodexHarness: Harness {
 
 struct GeminiHarness: Harness {
     let id = "gemini", name = "Gemini CLI", binary = "gemini"
+    // `gemini` with no prompt starts the interactive sign-in (Google account or API key).
+    var loginArguments: [String] { [] }
+    var installURL: URL { URL(string: "https://github.com/google-gemini/gemini-cli")! }
+    var authHints: [String] { ["gemini_api_key", "auth method", "set an auth", "specify an auth", "oauth", "google_genai_use"] }
+    var authExitCode: Int32? { 41 }   // FatalAuthenticationError
 
     func arguments(prompt: String, fullAccess: Bool, resume: String?, allowed: [String]) -> [String] {
         var a = ["-p", prompt, "--output-format", "stream-json"]

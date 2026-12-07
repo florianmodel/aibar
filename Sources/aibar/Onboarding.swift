@@ -27,7 +27,7 @@ enum Onboarding {
             return
         }
         let model = OnboardingModel(actions: actions)
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 440),
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 540),
                          styleMask: [.titled, .closable], backing: .buffered, defer: false)
         w.title = "Welcome to aibar"
         w.isReleasedWhenClosed = false
@@ -58,6 +58,8 @@ final class OnboardingModel: ObservableObject {
     @Published var roomMade = DockSpacer.installedCount > 0
     @Published var states: [String: HarnessState] = [:]
     @Published var selected: String?
+    /// On by default on first run, so the space normally just stays; setup re-opened later shows the real setting.
+    @Published var launchAtLogin = Onboarding.isComplete ? AppSettings.launchAtLogin : true
     var close: () -> Void = {}
     var closeObserver: Any?
     private var timer: Timer?
@@ -137,7 +139,13 @@ final class OnboardingModel: ObservableObject {
         }
     }
 
+    func setLaunchAtLogin(_ on: Bool) {
+        launchAtLogin = on
+        AppSettings.launchAtLogin = on
+    }
+
     func done() {
+        AppSettings.launchAtLogin = launchAtLogin
         Onboarding.isComplete = true
         close()
     }
@@ -171,9 +179,13 @@ struct OnboardingView: View {
                 Button("Open Settings") { model.openAccessibility() }
             }
             stepRow(done: model.roomMade, title: "Make room in the Dock",
-                    detail: "Adds blank spaces after your apps. Remove any time from the menu bar.") {
+                    detail: "Adds blank spaces after your apps. Changing the space restarts the Dock once. Quitting aibar removes the space again (another Dock restart); opening it puts it back. Minimized windows are re-minimized once Accessibility is granted. Remove the space any time from the menu bar.") {
                 Button("Make Room") { model.actions.makeRoomInDock() }
             }
+            Toggle("Launch at login, so the space normally just stays", isOn: Binding(
+                get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))
+                .toggleStyle(.checkbox)
+                .padding(.leading, 34)
             stepRow(done: model.selected != nil, title: "Pick your agent",
                     detail: "Choose a ready agent to answer your prompts.") { EmptyView() }
             VStack(alignment: .leading, spacing: 8) {
@@ -190,7 +202,7 @@ struct OnboardingView: View {
             }
         }
         .padding(24)
-        .frame(width: 520, height: 440)
+        .frame(width: 520, height: 540)
     }
 
     private func stepRow<A: View>(done: Bool, title: String, detail: String,
@@ -202,7 +214,7 @@ struct OnboardingView: View {
                 .frame(width: 24)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.headline)
-                Text(detail).font(.callout).foregroundStyle(.secondary)
+                Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
             action()

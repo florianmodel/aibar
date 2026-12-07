@@ -42,6 +42,11 @@ html,body{width:1200px;height:560px;overflow:hidden;background:#0b0d1a;font-fami
 .ln{height:17.5px;line-height:17.5px;font-size:12.5px;white-space:pre;color:rgba(255,255,255,.95)}
 .ln.tool{color:rgba(255,255,255,.62)}
 .ln.q{color:rgba(255,255,255,.7)}
+#hd{height:31px;border-bottom:1px solid rgba(255,255,255,.1);display:flex;align-items:center;padding:0 14px;gap:10px;font-size:11px;color:rgba(255,255,255,.85)}
+#hd .sp{flex:1}
+#hd svg{width:18px;height:18px;flex:none;display:block}
+.stp{display:flex;align-items:center;gap:4px;font-size:11px;color:rgba(255,255,255,.55);line-height:17.5px;height:17.5px}
+.stp svg{width:8px;height:8px}
 #ft{height:34px;border-top:1px solid rgba(255,255,255,.1);display:flex;align-items:center;padding:0 14px;font-size:11px;color:rgba(255,255,255,.55);gap:7px;white-space:nowrap}
 #ft .sp{flex:1}
 #ft b{font-weight:400;color:rgba(255,255,255,.85)}
@@ -80,7 +85,7 @@ html,body{width:1200px;height:560px;overflow:hidden;background:#0b0d1a;font-fami
   <div class="tile"><img src="icons/folder.png"></div>
   <div class="tile"><img src="icons/trash.png"></div>
  </div>
- <div id="panel"><div id="pin"><div id="tr"><div id="trin"></div></div><div id="ft"></div></div></div>
+ <div id="panel"><div id="pin"><div id="hd"></div><div id="tr"><div id="trin"></div></div><div id="ft"></div></div></div>
  <div id="menu">
   <div class="mi"><span class="ck">✓</span><img class="ic" src="icons/claude.png">Claude Code</div>
   <div class="mi"><span class="ck"></span><img class="ic" src="icons/chatgpt.png">ChatGPT</div>
@@ -126,12 +131,10 @@ var ANS=["Three changes landed today:","• The Dock field now follows auto-hide
 var words=[];ANS.forEach(function(l,i){l.split(' ').forEach(function(w,k){words.push([i,w,k])})});
 var wT=(function(){var r=rng(11),o=[],c=T_ANS;words.forEach(function(w){if(w[2]===0&&w[0]>0)c+=60;o.push(c);c+=60+r()*55});return o})();
 var DONE=wT[wT.length-1]+260;
-var LINES=[{t:T_PANEL,s:"› What changed in this repo today?",c:'q'},{t:T_BASH,s:"",c:''},{t:T_BASH,s:"  ⏺ Bash: git log --since=midnight --oneline",c:'tool'},{t:T_READ,s:"  ⏺ Read Sources/aibar/DockWatcher.swift",c:'tool'},{t:T_ANS-100,s:"",c:''}];
 var ansFirst=[];ANS.forEach(function(l,i){for(var k=0;k<words.length;k++)if(words[k][0]==i){ansFirst.push(wT[k]);break}});
 var trin=$('trin');var lineEls=[];
-for(var i=0;i<9;i++){var d=document.createElement('div');d.className='ln';trin.appendChild(d);lineEls.push(d)}
-var lineT=LINES.map(function(l){return l.t}).concat(ansFirst);
-for(var i=0;i<5;i++){lineEls[i].textContent=LINES[i].s||' ';lineEls[i].className='ln '+LINES[i].c}
+for(var i=0;i<5;i++){var d=document.createElement('div');d.className='ln';trin.appendChild(d);lineEls.push(d)}
+var lineT=[T_BASH].concat(ansFirst);
 
 // camera: wide -> punch-in -> wide (power2.inOut, 0.5s)
 var ID={s:1,cx:600,cy:280,sx:600,sy:280};
@@ -187,14 +190,18 @@ function renderAt(t){
  var open=eout(seg(t,T_PANEL,T_PANEL+350))*(1-eio(seg(t,T_PICK,T_PICK+200)));
  var sumL=0;
  var wcount=0;for(var k=0;k<wT.length;k++)if(t>=wT[k])wcount=k+1;
- for(var i=0;i<9;i++){var f=eout(seg(t,lineT[i],lineT[i]+180));sumL+=f;lineEls[i].style.opacity=f;
-  if(i>=5){var li=i-5,sub=[];for(var k=0;k<wcount;k++)if(words[k][0]===li)sub.push(words[k][1]);lineEls[i].textContent=sub.join(' ')||' ';lineEls[i].className='ln'}}
+ var CH='<svg viewBox="0 0 8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 1l3 3-3 3"/></svg>';
+ for(var i=0;i<5;i++){var f=eout(seg(t,lineT[i],lineT[i]+180));sumL+=f;lineEls[i].style.opacity=f;
+  if(i===0){lineEls[i].innerHTML='<div class="stp">'+CH+'<span>'+(t>=T_READ?'2 steps':'1 step')+'</span></div>'}
+  else{var li=i-1,sub=[];for(var k=0;k<wcount;k++)if(words[k][0]===li)sub.push(words[k][1]);lineEls[i].textContent=sub.join(' ')||' ';lineEls[i].className='ln'}}
  var trH=28+sumL*17.5;$('tr').style.height=trH+'px';
- var HT=trH+35;$('pin').style.height=HT+'px';
+ var HT=trH+35+31;$('pin').style.height=HT+'px';
  var ft=$('ft');
+ var ico=function(d){return '<svg viewBox="0 0 18 18" fill="none" stroke="rgba(255,255,255,.7)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">'+d+'</svg>'};
+ $('hd').innerHTML='<span>Open in Claude</span><span class="sp"></span>'+(running?ico('<rect x="6" y="6" width="6" height="6" rx="1" fill="rgba(255,255,255,.7)" stroke="none"/>'):'')+ico('<path d="M5 7.500l4 4 4-4"/>')+ico('<path d="M5.500 5.500l7 7M12.500 5.500l-7 7"/>');
  if(t>=T_ENTER&&t<T_PICK){
-  if(running){ft.innerHTML='<div id="spin"><svg viewBox="0 0 24 24" fill="none" stroke-linecap="round"><circle cx="12" cy="12" r="9.5" stroke="rgba(255,255,255,.18)" stroke-width="3.2"/><path d="M12 2.5a9.5 9.5 0 0 1 9.5 9.5a9.5 9.5 0 0 1-6 8.8" stroke="rgba(255,255,255,.88)" stroke-width="3.2"/></svg></div><span>'+stat+'</span><span class="sp"></span><span>esc to stop</span>';ft.firstChild.style.transform='rotate('+(t*360/900)+'deg)'}
-  else ft.innerHTML='<span>Claude Code · aibar</span><span class="sp"></span><b>Copy answer</b><span>·</span><b>Open in Terminal</b><span>·</span><span>esc to close · ↩ to follow up</span>';
+  if(running){ft.innerHTML='<div id="spin"><svg viewBox="0 0 24 24" fill="none" stroke-linecap="round"><circle cx="12" cy="12" r="9.5" stroke="rgba(255,255,255,.18)" stroke-width="3.2"/><path d="M12 2.5a9.5 9.5 0 0 1 9.5 9.5a9.5 9.5 0 0 1-6 8.8" stroke="rgba(255,255,255,.88)" stroke-width="3.2"/></svg></div><span>'+stat+'</span><span class="sp"></span>';ft.firstChild.style.transform='rotate('+(t*360/900)+'deg)'}
+  else ft.innerHTML='<span>Claude Code · aibar</span><span class="sp"></span><span>↩ to follow up</span>';
  }
  var ph2=Math.max(0,HT*open);
  panel.style.height=(ph2+2)+'px';panel.style.top=(PBOT-ph2-2)+'px';panel.style.opacity=open>0.01?Math.min(1,open*3):0;

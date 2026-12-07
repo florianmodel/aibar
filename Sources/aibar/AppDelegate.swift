@@ -1,6 +1,7 @@
 import Cocoa
 import SwiftUI
 import Carbon.HIToolbox
+import Combine
 
 /// Borderless panel that can take keyboard focus without activating the app (Spotlight-style).
 final class KeyPanel: NSPanel {
@@ -95,6 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     static private(set) weak var shared: AppDelegate?
 
     private var sigtermSource: DispatchSourceSignal?
+    private var fullAccessSink: AnyCancellable?
 
     func applicationDidFinishLaunching(_ note: Notification) {
         AppDelegate.shared = self
@@ -145,6 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         DockSpacer.verify()
         DockSpacer.restoreIfWanted()
         quitOnSIGTERM()
+        Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.reconcileDockOrientation() }
         closePlaceholderSettings()
         DispatchQueue.main.async { self.closePlaceholderSettings() }
 
@@ -159,6 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         watcher.start()
         wake(1.0)
         Onboarding.showIfNeeded(onboardingActions)
+        Diagnostics.offerAfterCrash { [weak self] in self?.model.harnessID ?? "?" }
 
         let wc = NSWorkspace.shared.notificationCenter
         for n in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
@@ -324,6 +328,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// `pkill`/`kill` send SIGTERM, which would end the process without applicationWillTerminate.
     /// Route it through a normal quit so the spacers come out.
+    /// Moving the Dock to the side takes the spaces out (they'd leave a hole between the icons);
+    /// moving it back to the bottom puts them back. Waits a few seconds so a setting being
+    /// flipped back and forth doesn't restart the Dock repeatedly.
+    private var orientationChangedAt: Date?
+    private func reconcileDockOrientation() {
+        let vertical = DockSpacer.dockIsVertical
+        let mismatch = vertical ? DockSpacer.installedCount > 0
+                                : DockSpacer.wanted && DockSpacer.installedCount == 0
+        guard mismatch else { orientationChangedAt = nil; return }
+        let since = orientationChangedAt ?? Date()
+        orientationChangedAt = since
+        guard Date().timeIntervalSince(since) >= 4 else { return }
+        orientationChangedAt = nil
+        if vertical { DockSpacer.remove(keepWanted: true) } else { DockSpacer.install(count: AppSettings.spacerCount) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.relayout(force: true) }
+    }
+
     private func quitOnSIGTERM() {
         signal(SIGTERM, SIG_IGN)
         let src = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
@@ -485,10 +506,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func setupStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "sparkle", accessibilityDescription: "aibar")
+        // Full access shows here for as long as it is on: an orange shield instead of the sparkle.
+        fullAccessSink = model.$fullAccess.receive(on: DispatchQueue.main).sink { [weak self] on in self?.updateStatusIcon(fullAccess: on) }
+        updateStatusIcon(fullAccess: model.fullAccess)
         let menu = NSMenu()
         menu.delegate = self
         statusItem.menu = menu
+    }
+
+    private func updateStatusIcon(fullAccess on: Bool) {
+        guard let button = statusItem?.button else { return }
+        if on {
+            let cfg = NSImage.SymbolConfiguration(paletteColors: [.white, .systemOrange])
+            let img = NSImage(systemSymbolName: "exclamationmark.shield.fill", accessibilityDescription: "aibar: full access is on")?
+                .withSymbolConfiguration(cfg)
+            img?.isTemplate = false
+            button.image = img
+            button.toolTip = "aibar: full access is on. Agents run without permission checks."
+        } else {
+            let img = NSImage(systemSymbolName: "sparkle", accessibilityDescription: "aibar")
+            img?.isTemplate = true
+            button.image = img
+            button.toolTip = nil
+        }
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -514,7 +554,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         history.submenu = sub
         menu.addItem(history)
         menu.addItem(.separator())
-        let fa = NSMenuItem(title: "Full access (no permission checks)", action: #selector(toggleFullAccess), keyEquivalent: "")
+        let fa = NSMenuItem(title: model.fullAccess ? "Full access is ON: turn off" : "Full access (no permission checks)", action: #selector(toggleFullAccess), keyEquivalent: "")
         fa.target = self
         fa.state = model.fullAccess ? .on : .off
         menu.addItem(fa)
@@ -531,6 +571,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(withTitle: "Setup…", action: #selector(showSetup), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
         menu.addItem(withTitle: "Check for Updates…", action: Updater.shared.isAvailable ? #selector(checkForUpdates) : nil, keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Copy Diagnostics", action: #selector(copyDiagnostics), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Uninstall aibar…", action: #selector(uninstall), keyEquivalent: "").target = self
         // Quit takes the space out so the Dock never shows an empty hole; launch puts it back.
         // ⌥ keeps it (saves a Dock restart when relaunching right away).
@@ -551,8 +592,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func toggleFullAccess() {
         if !model.fullAccess {
             let a = NSAlert()
+            a.alertStyle = .warning
             a.messageText = "Turn on full access?"
-            a.informativeText = "The agent will run commands and change files anywhere in your home folder without asking. Text it reads from web pages or files could steer it."
+            a.informativeText = """
+            What changes: the agent no longer asks before it runs shell commands or edits and deletes files, and sandboxing is off. It works from your home folder instead of aibar's own workspace, and it can reach everything your user account can.
+
+            It applies to all agents (Claude Code, Codex, Gemini CLI) and stays on until you turn it off here, also after restarting aibar. While it is on, the menu bar icon shows an orange shield.
+
+            Otherwise: agents can read and edit files in the chosen folder, and anything else, such as shell commands, is blocked. aibar then shows what was blocked and you can allow it once, or always for that folder.
+
+            Text the agent reads from web pages or files could steer it into doing harm. Turn this on only for work you trust.
+            """
             a.addButton(withTitle: "Turn On")
             a.addButton(withTitle: "Cancel")
             NSApp.activate(ignoringOtherApps: true)
@@ -568,6 +618,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func showSettings() { SettingsWindow.show() }
     @objc func checkForUpdates() { Updater.shared.checkForUpdates() }
+    @objc func copyDiagnostics() { Diagnostics.copy(selectedAgent: model.harnessID) }
 
     /// Restores the Dock, turns off launch at login and moves the app to the Trash.
     /// History and settings stay unless the user ticks the box.
