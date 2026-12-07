@@ -4,8 +4,19 @@ import Carbon.HIToolbox
 
 /// Borderless panel that can take keyboard focus without activating the app (Spotlight-style).
 final class KeyPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
+    /// Key only right after an explicit user action (click in this panel, hotkey, focusField).
+    /// Otherwise AppKit promotes a nonactivating panel to key whenever another aibar window closes
+    /// or orders out (Settings, onboarding, a menu, the chat panel), and keystrokes meant for
+    /// another app land in the field.
+    var keyAllowed = false
+    override var canBecomeKey: Bool { keyAllowed }
     override var canBecomeMain: Bool { false }
+
+    /// Every way of losing key ends the permission: the next focus needs a new user action.
+    override func resignKey() {
+        keyAllowed = false
+        super.resignKey()
+    }
 
     /// Whether a click should also focus the prompt field (true only for the field's own panel).
     var focusesField = false
@@ -15,6 +26,9 @@ final class KeyPanel: NSPanel {
     /// Take key focus on the very first click, even after the Dock hid and showed again.
     override func sendEvent(_ event: NSEvent) {
         if event.type == .leftMouseDown, !isKeyWindow {
+            keyAllowed = true
+            // Typing must only land in the field while aibar is the active app.
+            if focusesField, !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
             makeKey()
             if focusesField { NotificationCenter.default.post(name: .aibarFocusField, object: self) }
         }
@@ -70,6 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         displayLink?.isPaused = false
     }
     var lastDockFrame: CGRect = .zero
+    var wasMoving = false
     var lastShownField: CGRect?     // field frame the last time the Dock was fully shown
     var fieldFocused = false
     var summoned = false            // opened with the hotkey: stay visible even if the Dock is hidden
@@ -78,6 +93,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// The running delegate. With the SwiftUI lifecycle NSApp.delegate is SwiftUI's own object,
     /// so intents and other entry points reach the app through this.
     static private(set) weak var shared: AppDelegate?
+
+    private var sigtermSource: DispatchSourceSignal?
 
     func applicationDidFinishLaunching(_ note: Notification) {
         AppDelegate.shared = self
@@ -88,12 +105,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         })
         fieldPanel.focusesField = true
         resultPanel = makePanel(ResultView(model: model))
-        // Esc in the chat panel: stop a running task, otherwise close the conversation (it stays in history).
+        // Esc in the chat panel only tucks it away (Stop/Close are explicit buttons); a run keeps going.
         resultPanel.onEscape = { [weak self] in
             guard let self else { return }
-            let wasRunning = self.model.running
-            self.model.dismiss()
-            if !wasRunning { self.resultPanel.resignKey() }
+            self.resultPanel.resignKey()
+            self.model.hidePanel()
         }
         resultPanel.hasShadow = true
         model.onChange = { [weak self] in self?.relayout(force: true) }
@@ -107,11 +123,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.relayout(force: true)
         }
 
+        // Switching to another app tucks the chat panel away (a run keeps going; the field's chip
+        // brings it back) and drops any key permission so nothing can grab focus while inactive.
+        NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            self.fieldPanel.keyAllowed = false
+            self.resultPanel.keyAllowed = false
+            NotificationCenter.default.post(name: .aibarBlurField, object: nil)
+            self.tuckPanel()
+        }
+        // Clicks in other apps never reach our windows: a global monitor sees them (outside aibar only).
+        NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] _ in
+            guard let self, self.resultPanel.isVisible else { return }
+            let p = NSEvent.mouseLocation
+            if !self.resultPanel.frame.contains(p), !self.fieldPanel.frame.contains(p) { self.tuckPanel() }
+        }
+
         setupStatusItem()
         registerHotKey()
         DockSpacer.verify()
-        // Quitting took the spacers out; put them back.
-        if DockSpacer.wanted && DockSpacer.installedCount == 0 { DockSpacer.install(count: AppSettings.spacerCount) }
+        DockSpacer.restoreIfWanted()
+        quitOnSIGTERM()
+        closePlaceholderSettings()
+        DispatchQueue.main.async { self.closePlaceholderSettings() }
 
         if !DockLocator.isTrusted { DockLocator.requestTrust() }
 
@@ -146,18 +181,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var field: CGRect
         var dockShown = false
 
-        if DockLocator.isTrusted, let layout = locator.layout(spacerCount: DockSpacer.installedCount),
+        // Per frame while the Dock slides: a single AX read (see quickLayout); otherwise a full layout.
+        var quick = DockLocator.isTrusted && !force ? locator.quickLayout() : nil
+        // Standing still: refresh fully right after a slide ends (settle) and every 12th frame
+        // (icons added/removed), otherwise keep the per-frame cost at one AX call while the
+        // pointer waits at the edge, just before the Dock starts to reveal.
+        if let q = quick, q.dockFrame == lastDockFrame, wasMoving || tick % 12 == 0 { quick = nil }
+        if DockLocator.isTrusted, let layout = quick ?? locator.layout(spacerCount: DockSpacer.installedCount),
            layout.dockFrame.width > layout.dockFrame.height {   // vertical (left/right) Docks have no room: float instead
             let dock = layout.dockFrame
             watcher.dockFrame = dock
             let screen = NSScreen.screens.first { $0.frame.intersects(dock.insetBy(dx: 0, dy: -dock.height)) }
                 ?? NSScreen.main!
             let moving = dock != lastDockFrame
-            if moving { wake(0.6); traceDock(dock) }
+            if moving { wake(0.6); traceDock(dock, quick: quick != nil) }
             lastDockFrame = dock
+            wasMoving = moving
             dockShown = dock.minY >= screen.frame.minY - 1 && !moving
             // Magnification enlarges icons under the pointer; size the text from the Dock's base tile size.
-            let baseTile = PrivateDock.tileSize.map { min($0 + 2, layout.tileSize) } ?? layout.tileSize
+            // (Skipped on quick frames: the size doesn't change mid-slide and the call goes to the Dock.)
+            let baseTile = quick != nil ? model.tileSize
+                : PrivateDock.tileSize.map { min($0 + 2, layout.tileSize) } ?? layout.tileSize
             if abs(model.tileSize - baseTile) > 0.5 { model.tileSize = baseTile }
 
             let h = baseTile * 0.98
@@ -186,10 +230,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let pill = held || !DockLocator.isTrusted
         if model.pinned != pill { model.pinned = pill }
 
-        if fieldPanel.frame != field { fieldPanel.setFrame(field, display: true) }
+        // Sliding only changes the origin: move the window without making SwiftUI lay out and redraw.
+        if fieldPanel.frame.size == field.size {
+            if fieldPanel.frame.origin != field.origin { fieldPanel.setFrameOrigin(field.origin) }
+        } else {
+            fieldPanel.setFrame(field, display: true)
+        }
         if !fieldPanel.isVisible { fieldPanel.orderFrontRegardless() }
 
-        if model.showsResult {
+        if model.showsResult && !model.panelHidden {
             let w = max(field.width, 460)
             let h: CGFloat = min(380, max(140, CGFloat(model.transcript.count) / 2.2 + 80))
             let base = lastShownField ?? field
@@ -203,13 +252,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Appends Dock frame changes (with timestamps) to dock-anim.txt for debugging the show/hide animation.
     private var traceLines = 0
-    private func traceDock(_ r: CGRect) {
+    private func traceDock(_ r: CGRect, quick: Bool) {
         guard AppSettings.debugLogging, traceLines < 2000 else { return }
         traceLines += 1
         let url = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/aibar/dock-anim.txt")
-        let line = String(format: "%.3f x=%.1f y=%.1f w=%.1f h=%.1f\n",
-                          Date().timeIntervalSince1970, r.minX, r.minY, r.width, r.height)
+        let line = String(format: "%.3f x=%.1f y=%.1f w=%.1f h=%.1f%@\n",
+                          Date().timeIntervalSince1970, r.minX, r.minY, r.width, r.height, quick ? " quick" : "")
         if let h = try? FileHandle(forWritingTo: url) {
             h.seekToEndOfFile(); h.write(line.data(using: .utf8)!); try? h.close()
         } else {
@@ -219,8 +268,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Focus
 
+    /// Hides the chat panel unless the user must answer an approval in it.
+    private func tuckPanel() {
+        guard model.showsResult, model.blocked.isEmpty else { return }
+        model.hidePanel()
+    }
+
     @objc func focusField() {
+        // Explicit user action (hotkey, menu, reopen, URL): the only way the field may become key.
+        fieldPanel.keyAllowed = true
         NSApp.activate(ignoringOtherApps: true)
+        if model.showsResult { model.showPanel() }
         fieldPanel.makeKeyAndOrderFront(nil)
         NotificationCenter.default.post(name: .aibarFocusField, object: nil)
         fieldFocused = true
@@ -250,9 +308,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func showResult() { relayout(force: true) }
 
+    /// Every quit (menu, ⌘Q, `pkill`, `./build.sh run`) takes the spacers out, so a Dock hole only ever
+    /// means aibar is running. Exceptions keep them: ⌥-Quit, an update relaunch, and logout/restart/
+    /// shutdown while launch at login is on (aibar comes straight back).
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // The quit Apple event (and its reason) is only current here, not in applicationWillTerminate.
+        if systemQuitWithRelaunch() { DockSpacer.keepOnQuit = true }
+        return .terminateNow
+    }
+
     func applicationWillTerminate(_ note: Notification) {
-        // Don't leave a hole in the Dock while aibar isn't running.
-        if DockSpacer.installedCount > 0 { DockSpacer.remove(keepWanted: true) }
+        guard DockSpacer.installedCount > 0, !DockSpacer.keepOnQuit else { return }
+        DockSpacer.remove(keepWanted: true)
+    }
+
+    /// `pkill`/`kill` send SIGTERM, which would end the process without applicationWillTerminate.
+    /// Route it through a normal quit so the spacers come out.
+    private func quitOnSIGTERM() {
+        signal(SIGTERM, SIG_IGN)
+        let src = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        src.setEventHandler { NSApp.terminate(nil) }
+        src.resume()
+        sigtermSource = src
+    }
+
+    private func systemQuitWithRelaunch() -> Bool {
+        guard AppSettings.launchAtLogin,
+              let ev = NSAppleEventManager.shared().currentAppleEvent,
+              let reason = ev.attributeDescriptor(forKeyword: kAEQuitReason)?.enumCodeValue else { return false }
+        return [kAELogOut, kAEReallyLogOut, kAERestart, kAEShowRestartDialog, kAEShutDown, kAEShowShutdownDialog]
+            .map { OSType($0) }.contains(reason)
+    }
+
+    /// Opening aibar again (Finder, Spotlight, `open`) focuses the field. Without this, SwiftUI
+    /// answers the reopen by showing its placeholder Settings scene: an empty window.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        focusField()
+        return false
+    }
+
+    /// SwiftUI opens the `Settings { EmptyView() }` scene from App.swift at launch, since it is the
+    /// app's only scene. (`defaultLaunchBehavior(.suppressed)` needs macOS 15.) Close it.
+    private func closePlaceholderSettings() {
+        for w in NSApp.windows where w.identifier?.rawValue == "com_apple_SwiftUI_Settings_window" { w.close() }
     }
 
     /// aibar://ask?agent=codex&q=… — lets Raycast, Alfred, Shortcuts or scripts hand prompts over.
@@ -299,9 +397,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         none.target = self
         none.state = model.projectPath == nil ? .on : .off
         menu.addItem(none)
-        var recent = Projects.recent(for: model.harnessID)
+        let recent = Projects.recent(for: model.harnessID)
+        // A folder picked by hand or from another agent's conversation isn't in this agent's history
+        // yet: show it, but marked, so the list stays the agent's own.
         if let cur = model.projectPath, !recent.contains(where: { $0.path == cur }) {
-            recent.insert(Project(path: cur, lastUsed: Date(), sources: []), at: 0)
+            let item = NSMenuItem(title: (cur as NSString).lastPathComponent, action: #selector(pickProject(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = cur
+            item.state = .on
+            item.toolTip = cur
+            item.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
+            if #available(macOS 14.4, *) { item.subtitle = "Not used with \(model.harness.name) yet" }
+            menu.addItem(item)
+            menu.addItem(.separator())
         }
         for p in recent {
             let item = NSMenuItem(title: p.name, action: #selector(pickProject(_:)), keyEquivalent: "")
@@ -317,30 +425,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func addHistoryItems(to menu: NSMenu, limit: Int) {
         menu.addItem(NSMenuItem.sectionHeader(title: "Recent conversations"))
-        let all = History.load()
+        let all = Projects.recentConversations(for: model.harnessID, limit: limit)
         if all.isEmpty {
             let empty = NSMenuItem(title: "None yet", action: nil, keyEquivalent: "")
             empty.isEnabled = false
             menu.addItem(empty)
         }
         let df = RelativeDateTimeFormatter(); df.unitsStyle = .short
-        for c in all.prefix(limit) {
+        for c in all {
             let project = c.projectPath.map { ($0 as NSString).lastPathComponent } ?? "workspace"
             let item = NSMenuItem(title: c.title, action: #selector(resumeConversation(_:)), keyEquivalent: "")
             item.target = self
-            item.representedObject = c.id.uuidString
+            item.representedObject = c
             item.toolTip = "\(Harnesses.byID(c.harnessID).name) · \(project) · \(df.localizedString(for: c.updated, relativeTo: Date()))"
             // Option-click alternate: hand off to Terminal.
-            let alt = NSMenuItem(title: "Open in Terminal: \(c.title)", action: #selector(openConversationInTerminal(_:)), keyEquivalent: "")
+            let alt = NSMenuItem(title: "Open in \(History.handoffName(c)): \(c.title)", action: #selector(openConversationInHarness(_:)), keyEquivalent: "")
             alt.target = self
-            alt.representedObject = c.id.uuidString
+            alt.representedObject = c
             alt.isAlternate = true
             alt.keyEquivalentModifierMask = .option
             menu.addItem(item)
             menu.addItem(alt)
         }
-        if !all.isEmpty {
-            let hint = NSMenuItem(title: "Hold ⌥ to open in Terminal", action: nil, keyEquivalent: "")
+        if let first = all.first {
+            let hint = NSMenuItem(title: "Hold ⌥ to open in \(History.handoffName(first))", action: nil, keyEquivalent: "")
             hint.isEnabled = false
             menu.addItem(hint)
         }
@@ -360,8 +468,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func conversation(_ sender: NSMenuItem) -> Conversation? {
-        guard let id = sender.representedObject as? String else { return nil }
-        return History.load().first { $0.id.uuidString == id }
+        sender.representedObject as? Conversation
     }
 
     @objc func resumeConversation(_ sender: NSMenuItem) {
@@ -370,8 +477,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         focusField()
     }
 
-    @objc func openConversationInTerminal(_ sender: NSMenuItem) {
-        if let c = conversation(sender) { History.openInTerminal(c) }
+    @objc func openConversationInHarness(_ sender: NSMenuItem) {
+        if let c = conversation(sender) { History.openInHarness(c) }
     }
 
     // MARK: Menu
@@ -425,7 +532,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
         menu.addItem(withTitle: "Check for Updates…", action: Updater.shared.isAvailable ? #selector(checkForUpdates) : nil, keyEquivalent: "").target = self
         menu.addItem(withTitle: "Uninstall aibar…", action: #selector(uninstall), keyEquivalent: "").target = self
+        // Quit takes the space out so the Dock never shows an empty hole; launch puts it back.
+        // ⌥ keeps it (saves a Dock restart when relaunching right away).
         menu.addItem(withTitle: "Quit aibar", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        if DockSpacer.installedCount > 0 {
+            let alt = NSMenuItem(title: "Quit and Keep Space", action: #selector(quitKeepingSpace), keyEquivalent: "q")
+            alt.keyEquivalentModifierMask = [.command, .option]
+            alt.isAlternate = true
+            alt.target = self
+            menu.addItem(alt)
+        }
     }
 
     @objc func pickHarness(_ sender: NSMenuItem) {
@@ -489,6 +605,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Regular spacer tiles are one icon wide; the design's field is ~7.7 icons wide.
         DockSpacer.install(count: AppSettings.spacerCount)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.relayout(force: true) }
+    }
+
+    @objc func quitKeepingSpace() {
+        DockSpacer.keepOnQuit = true
+        NSApp.terminate(nil)
     }
 
     @objc func removeSpace() {

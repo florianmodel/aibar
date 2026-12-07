@@ -13,6 +13,7 @@ final class DockWatcher {
     private var observer: AXObserver?
     private var observedPID: pid_t = 0
     private var safetyTimer: Timer?
+    private var wasTrusted = AXIsProcessTrusted()
     private var lastPrivateRect: CGRect?
     private var inZone = false
     private var loggedEvents = 0
@@ -61,6 +62,16 @@ final class DockWatcher {
     }
 
     private func safetyCheck() {
+        // Accessibility granted or revoked while running: the field must move into (or out of) the
+        // Dock now, and the AX observer only installs once trusted. Without this, a fresh grant left
+        // the spaces empty until relaunch.
+        let trusted = AXIsProcessTrusted()
+        if trusted != wasTrusted {
+            wasTrusted = trusted
+            log("accessibility \(trusted ? "granted" : "revoked")")
+            if trusted { installAXObserver() }
+            wake(1.5)
+        }
         guard let r = PrivateDock.rect else { return }
         if let last = lastPrivateRect, last != r {
             log("private rect \(last) -> \(r)")

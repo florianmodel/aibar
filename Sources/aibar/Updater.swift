@@ -3,19 +3,23 @@ import Sparkle
 
 /// Thin wrapper around Sparkle. Stays inert until Info.plist carries a real SUPublicEDKey,
 /// so dev builds never show Sparkle error alerts.
-final class Updater {
+final class Updater: NSObject, SPUUpdaterDelegate {
     static let shared = Updater()
-    private let controller: SPUStandardUpdaterController?
+    private var controller: SPUStandardUpdaterController?
 
-    private init() {
+    private override init() {
+        super.init()
         let key = Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String ?? ""
         if key.isEmpty || key == "REPLACE_WITH_PUBLIC_ED_KEY" {
             NSLog("aibar: updater disabled, SUPublicEDKey is not set in Info.plist")
             controller = nil
         } else {
-            controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+            controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: self, userDriverDelegate: nil)
         }
     }
+
+    /// An update relaunches aibar right away: keep the Dock space rather than restarting the Dock twice.
+    func updaterWillRelaunchApplication(_ updater: SPUUpdater) { DockSpacer.keepOnQuit = true }
 
     var isAvailable: Bool { controller != nil }
 

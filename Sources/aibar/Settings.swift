@@ -30,6 +30,24 @@ enum AppSettings {
         set { d.set(newValue, forKey: "settings.debugLogging") }
     }
 
+    /// Read agent replies aloud when a run finishes (off by default).
+    static var speakReplies: Bool {
+        get { d.bool(forKey: "settings.speakReplies") }
+        set { d.set(newValue, forKey: "settings.speakReplies"); if !newValue { Speaker.shared.stop() } }
+    }
+
+    /// localTTS (Supertonic) voice style, F1–F5 / M1–M5.
+    static var ttsVoice: String {
+        get { d.string(forKey: "settings.ttsVoice").flatMap { Speaker.voices.contains($0) ? $0 : nil } ?? Speaker.defaultVoice }
+        set { d.set(newValue, forKey: "settings.ttsVoice") }
+    }
+
+    /// Playback speed sent to localTTS (it accepts 0.7–2.0).
+    static var ttsSpeed: Double {
+        get { d.object(forKey: "settings.ttsSpeed") == nil ? 1.0 : min(2.0, max(0.7, d.double(forKey: "settings.ttsSpeed"))) }
+        set { d.set(newValue, forKey: "settings.ttsSpeed") }
+    }
+
     static var launchAtLogin: Bool {
         get { SMAppService.mainApp.status == .enabled }
         set {
@@ -161,6 +179,10 @@ private struct SettingsView: View {
     @State private var spacers = AppSettings.spacerCount
     @State private var launchAtLogin = AppSettings.launchAtLogin
     @State private var debug = AppSettings.debugLogging
+    @State private var speak = AppSettings.speakReplies
+    @State private var voice = AppSettings.ttsVoice
+    @State private var speed = AppSettings.ttsSpeed
+    @State private var ttsReady: Bool?
     @State private var autoUpdate = Updater.shared.automaticallyChecksForUpdates
 
     var body: some View {
@@ -185,6 +207,29 @@ private struct SettingsView: View {
             } footer: {
                 Text("Blank Dock spaces reserved for the field. Applied when you click Make room in Dock.")
             }
+
+            Section {
+                Toggle("Read replies aloud", isOn: $speak)
+                    .onChange(of: speak) { _, new in AppSettings.speakReplies = new }
+                Picker("Voice", selection: $voice) {
+                    ForEach(Speaker.voices, id: \.self) { v in
+                        Text("\(v.hasPrefix("F") ? "Female" : "Male") \(v.dropFirst())").tag(v)
+                    }
+                }
+                .disabled(!speak)
+                .onChange(of: voice) { _, new in AppSettings.ttsVoice = new }
+                LabeledContent("Speed") {
+                    Slider(value: $speed, in: 0.7...2.0, step: 0.1)
+                        .frame(width: 140)
+                    Text(String(format: "%.1f×", speed)).monospacedDigit().frame(width: 34, alignment: .trailing)
+                }
+                .disabled(!speak)
+                .onChange(of: speed) { _, new in AppSettings.ttsSpeed = new }
+            } footer: {
+                Text("Speaks the agent's final reply with localTTS (Supertonic) on this Mac. Stops when you close the result or send a new prompt. "
+                     + (ttsReady == nil ? "" : ttsReady! ? "Voice service: ready." : "Voice service: not running (aibar tries to start it)."))
+            }
+            .onAppear { Speaker.checkHealth { ttsReady = $0 } }
 
             Section {
                 Toggle("Launch at login", isOn: $launchAtLogin)

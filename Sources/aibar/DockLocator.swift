@@ -62,12 +62,45 @@ final class DockLocator {
         try? s.write(to: url, atomically: true, encoding: .utf8)
     }
 
+    private var stripList: AXUIElement?   // the icon list the last full layout came from
+    private var lastLayout: Layout?
+    private var lastAXOrigin: CGPoint?
+
+    /// One AX call instead of dozens: while the Dock slides only its vertical position changes,
+    /// so shift the last full layout by that amount. Returns nil when a full layout is needed
+    /// (no layout yet, or the strip moved sideways). Unmoved: the last layout as is.
+    func quickLayout() -> Layout? {
+        guard let list = stripList, var l = lastLayout, let o = lastAXOrigin,
+              let p = attr(list, kAXPositionAttribute) else { return nil }
+        var pt = CGPoint.zero
+        AXValueGetValue(p as! AXValue, .cgPoint, &pt)
+        guard pt.x == o.x else { return nil }
+        if pt.y == o.y { return l }
+        let dy = pt.y - o.y   // AX y points down, Cocoa y up
+        l.dockFrame.origin.y -= dy
+        l.slot?.origin.y -= dy
+        l.iconCenterY -= dy
+        lastLayout = l
+        lastAXOrigin = pt
+        return l
+    }
+
     func layout(spacerCount: Int) -> Layout? {
         guard let app = app(),
               let kids = attr(app, kAXChildrenAttribute) as? [AXUIElement] else { return nil }
         // The Dock may expose one list or several (apps / folders); treat them as one strip.
-        let lists = kids.filter { (attr($0, kAXRoleAttribute) as? String) == kAXListRole }
-        let listFrames = lists.compactMap(axFrame)
+        // Stack popups, menus and full-screen overlays are lists too: keep only the lowest list
+        // (the shortest on a tie) and the lists sharing its row.
+        let framed = kids.filter { (attr($0, kAXRoleAttribute) as? String) == kAXListRole }
+            .compactMap { l in axFrame(l).map { (list: l, frame: $0) } }
+        guard let strip = framed.max(by: { a, b in
+            a.frame.maxY != b.frame.maxY ? a.frame.maxY < b.frame.maxY : a.frame.height > b.frame.height
+        }) else { return nil }
+        let row = framed.filter { abs($0.frame.minY - strip.frame.minY) < 2 && abs($0.frame.height - strip.frame.height) < 2 }
+        let lists = row.map(\.list)
+        let listFrames = row.map(\.frame)
+        stripList = strip.list
+        lastAXOrigin = strip.frame.origin
         guard var listFrame = listFrames.first else { return nil }
         for f in listFrames.dropFirst() { listFrame = listFrame.union(f) }
         let rowY = listFrame.minY, rowH = listFrame.height   // vertical position comes from the list only
@@ -125,6 +158,8 @@ final class DockLocator {
             s.size.height = listFrame.height
             slot = toCocoa(s)
         }
-        return Layout(dockFrame: toCocoa(listFrame), slot: slot, tileSize: tile, iconCenterY: screenH - iconCenterAX)
+        let result = Layout(dockFrame: toCocoa(listFrame), slot: slot, tileSize: tile, iconCenterY: screenH - iconCenterAX)
+        lastLayout = result
+        return result
     }
 }

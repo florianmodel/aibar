@@ -15,11 +15,15 @@ enum DockSpacer {
     }
 
     /// Whether the user asked for room in the Dock. Survives quitting, which takes the
-    /// spacers out so the Dock has no hole while aibar isn't running.
+    /// spacers out so the Dock has no empty hole while aibar isn't running.
     static var wanted: Bool {
         get { UserDefaults.standard.object(forKey: wantedKey) as? Bool ?? (installedCount > 0) }
         set { UserDefaults.standard.set(newValue, forKey: wantedKey) }
     }
+
+    /// Set just before quitting when the space should stay (⌥-Quit, an update relaunch, logout with
+    /// launch at login on): aibar is coming right back, so skip the Dock restart.
+    static var keepOnQuit = false
 
     private static func apps() -> [[String: Any]] {
         CFPreferencesAppSynchronize(domain)
@@ -83,6 +87,11 @@ enum DockSpacer {
         }
         write(tiles)
         installedCount = 0
+    }
+
+    /// Quitting took the spacers out; put them back.
+    static func restoreIfWanted() {
+        if wanted && installedCount == 0 { install(count: AppSettings.spacerCount) }
     }
 
     /// The Dock may strip unknown tile-data keys; reconcile with what is actually there.

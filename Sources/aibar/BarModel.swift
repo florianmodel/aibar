@@ -9,7 +9,14 @@ final class BarModel: ObservableObject {
     @Published var tileSize: CGFloat = 50
     @Published var pinned = false       // drawn as a free-standing pill (Dock hidden / no Dock access)
     @Published var harnessID: String {
-        didSet { UserDefaults.standard.set(harnessID, forKey: "harness"); if oldValue != harnessID { newConversation() } }
+        didSet {
+            UserDefaults.standard.set(harnessID, forKey: "harness")
+            guard oldValue != harnessID else { return }
+            newConversation()
+            // Each agent keeps its own folder: switching brings back the one last used with it.
+            let folder = Self.rememberedProject(for: harnessID)
+            if folder != projectPath { projectPath = folder }
+        }
     }
     @Published var fullAccess: Bool {
         didSet { UserDefaults.standard.set(fullAccess, forKey: "fullAccess") }
@@ -18,8 +25,18 @@ final class BarModel: ObservableObject {
     @Published var projectPath: String? {
         didSet {
             UserDefaults.standard.set(projectPath, forKey: "project")
+            UserDefaults.standard.set(projectPath ?? "", forKey: "project.\(harnessID)")   // "" = No project
             if oldValue != projectPath { newConversation() }
         }
+    }
+
+    /// The folder last selected with this agent; the first time, the folder it was last used in
+    /// (from its own history), else no project.
+    private static func rememberedProject(for harnessID: String) -> String? {
+        if let saved = UserDefaults.standard.string(forKey: "project.\(harnessID)") {
+            return saved.isEmpty ? nil : saved
+        }
+        return Projects.recent(for: harnessID).first?.path
     }
 
     @Published var conversation: Conversation?
@@ -27,10 +44,21 @@ final class BarModel: ObservableObject {
     @Published var blocked: [String] = []
     /// The last run failed (offer a retry with full access for harnesses without per-tool approvals).
     @Published var lastRunFailed = false
-    /// The agent's reply from the latest run (for "Copy answer").
+    /// The agent's reply from the latest run (read aloud when enabled).
     @Published var lastAnswer = ""
     /// A finished run the user hasn't looked at yet (shown as "Done"/"Failed" in the status chip).
     @Published var unseenResult = false
+    /// The chat panel is tucked away (minimized) while the conversation, and any run, continues.
+    /// The field's status chip brings it back. Set by the panel's Minimize button, Esc, and the app
+    /// delegate when you switch to another app.
+    @Published var panelHidden = false
+    /// Tool steps of the current/last run ("Bash: ls"); shown only in a collapsed disclosure.
+    @Published var steps: [String] = []
+    /// Assistant text streamed since the last tool step; the final answer if the harness sends no result text.
+    private var pendingText = ""
+
+    func hidePanel() { if !panelHidden { panelHidden = true; onChange?() } }
+    func showPanel() { if panelHidden { panelHidden = false }; markSeen(); onChange?() }
 
     enum AgentState { case idle, working, needsApproval, done, failed }
     var agentState: AgentState {
@@ -42,12 +70,6 @@ final class BarModel: ObservableObject {
 
     func markSeen() { if unseenResult { unseenResult = false } }
 
-    func copyLastAnswer() {
-        let text = lastAnswer.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { NSSound.beep(); return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-    }
     let runner = HarnessRunner()
     var onChange: (() -> Void)?
     /// Set by the app delegate: shows the project / history menu under the field's chip.
@@ -69,6 +91,10 @@ final class BarModel: ObservableObject {
         harnessID = UserDefaults.standard.string(forKey: "harness") ?? "claude"
         fullAccess = UserDefaults.standard.bool(forKey: "fullAccess")
         projectPath = UserDefaults.standard.string(forKey: "project")
+        // didSet doesn't run in init: record the starting folder for the starting agent.
+        if UserDefaults.standard.string(forKey: "project.\(harnessID)") == nil {
+            UserDefaults.standard.set(projectPath ?? "", forKey: "project.\(harnessID)")
+        }
         runner.onEvent = { [weak self] in self?.handle($0) }
     }
 
@@ -84,13 +110,17 @@ final class BarModel: ObservableObject {
         }
         if !transcript.isEmpty { transcript += "\n\n" }
         transcript += "› \(prompt)\n\n"
+        panelHidden = false
         start(prompt)
     }
 
     private func start(_ prompt: String, extraAllowed: [String] = [], forceFullAccess: Bool = false) {
+        Speaker.shared.stop()
         blocked = []
         lastRunFailed = false
         lastAnswer = ""
+        steps = []
+        pendingText = ""
         unseenResult = false
         running = true
         status = "Starting \(harness.name)…"
@@ -135,6 +165,7 @@ final class BarModel: ObservableObject {
     }
 
     func cancel() {
+        Speaker.shared.stop()
         runner.cancel()
         running = false
         status = ""
@@ -143,24 +174,34 @@ final class BarModel: ObservableObject {
         onChange?()
     }
 
-    /// Esc: stop a running job, else close the conversation (it stays in history).
+    /// Stop a running job, else close the conversation (it stays in history). No longer bound to Esc.
     func dismiss() {
         if running { cancel(); return }
         newConversation()
     }
 
+    /// Close button: stop any run, then close the conversation (it stays in history).
+    func closeConversation() {
+        if running { cancel() }
+        newConversation()
+    }
+
     func newConversation() {
+        Speaker.shared.stop()
         guard !running else { return }
         conversation = nil
         blocked = []
         lastAnswer = ""
         unseenResult = false
         transcript = ""
+        steps = []
+        pendingText = ""
         status = ""
         onChange?()
     }
 
     func resume(_ c: Conversation) {
+        Speaker.shared.stop()
         if running { runner.cancel(); running = false }
         // Assign without triggering newConversation via didSet.
         let target = c
@@ -168,6 +209,9 @@ final class BarModel: ObservableObject {
         if projectPath != target.projectPath { projectPath = target.projectPath }
         conversation = target
         transcript = target.transcript
+        steps = []
+        pendingText = ""
+        panelHidden = false
         status = ""
         onChange?()
     }
@@ -187,10 +231,10 @@ final class BarModel: ObservableObject {
             status = "Thinking…"
         case .status(let s):
             status = s
-            transcript += "  ⏺ \(s)\n"
+            steps.append(s)
+            pendingText = ""
         case .text(let t):
-            transcript += t
-            lastAnswer += t
+            pendingText += t
         case .blocked(let tools):
             blocked = tools
         case .finished(let ok, let text, let s):
@@ -198,14 +242,18 @@ final class BarModel: ObservableObject {
             running = false
             lastRunFailed = !ok
             status = ""
-            // Claude repeats the final message in `result`; only append it if we haven't streamed it.
+            // Final answer: Claude's `result` if present, else the text after the last tool step.
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty && !transcript.contains(trimmed) {
-                transcript += (ok ? "" : "✕ ") + trimmed + "\n"
-            } else if !ok && trimmed.isEmpty {
+            let pending = pendingText.trimmingCharacters(in: .whitespacesAndNewlines)
+            pendingText = ""
+            let answer = trimmed.isEmpty ? pending : trimmed
+            if !answer.isEmpty {
+                transcript += (ok ? "" : "✕ ") + answer + "\n"
+            } else if !ok {
                 transcript += "✕ Failed.\n"
             }
-            if ok, !trimmed.isEmpty { lastAnswer = trimmed }   // the final message is the cleanest copy
+            if ok, !answer.isEmpty { lastAnswer = answer }
+            if ok { Speaker.shared.speakReply(lastAnswer) }
             unseenResult = true
             persist()
         }

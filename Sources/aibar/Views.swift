@@ -84,7 +84,7 @@ struct FieldView: View {
             case .failed: ("Failed", .red)
             case .idle: ("", .clear)
             }
-            Button { focused = true; model.markSeen() } label: {
+            Button { focused = true; model.showPanel() } label: {
                 HStack(spacing: font * 0.3) {
                     Circle().fill(color).frame(width: font * 0.45, height: font * 0.45)
                         .opacity(state == .working ? pulse : 1)
@@ -117,7 +117,9 @@ struct FieldView: View {
                 .foregroundStyle(.white)
                 .focused($focused)
                 .onSubmit { model.submit() }
-                .onExitCommand { model.dismiss(); if !model.showsResult { focused = false } }
+                .onExitCommand {
+                    if model.showsResult && !model.panelHidden { model.hidePanel() } else { focused = false }
+                }
         }
         .font(.system(size: font))
     }
@@ -193,17 +195,74 @@ struct FieldView: View {
 /// The conversation panel that grows above the field.
 struct ResultView: View {
     @ObservedObject var model: BarModel
+    @State private var showSteps = false
+
+    private func iconButton(_ symbol: String, _ tip: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).frame(width: 18, height: 18)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.white.opacity(0.7))
+        .help(tip)
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            if let c = model.conversation, c.session != nil {
+                Button("Open in \(History.handoffName(c))") { History.openInHarness(c) }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.white.opacity(0.85))
+                    .help("Continue this conversation in \(History.handoffName(c))")
+            }
+            Spacer()
+            if model.running { iconButton("stop.fill", "Stop the agent") { model.cancel() } }
+            iconButton("chevron.down", "Minimize (click the status chip to bring it back)") { model.hidePanel() }
+            iconButton("xmark", "Close conversation (it stays in history)") { model.closeConversation() }
+        }
+        .font(.system(size: 11))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+    }
+
+    private var stepsDisclosure: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Button {
+                showSteps.toggle()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 8, weight: .bold))
+                        .rotationEffect(.degrees(showSteps ? 90 : 0))
+                    Text("\(model.steps.count) step\(model.steps.count == 1 ? "" : "s")")
+                }
+            }
+            .buttonStyle(.plain)
+            if showSteps {
+                ForEach(Array(model.steps.enumerated()), id: \.offset) { _, s in
+                    Text(s).lineLimit(1).truncationMode(.middle).padding(.leading, 12)
+                }
+            }
+        }
+        .font(.system(size: 11))
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            header
+            Divider().opacity(0.4)
             ScrollViewReader { proxy in
                 ScrollView {
-                    Text(model.transcript)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(.primary)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(14)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(model.transcript)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(.primary)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if !model.steps.isEmpty { stepsDisclosure }
+                    }
+                    .padding(14)
                     Color.clear.frame(height: 1).id("end")
                 }
                 .onChange(of: model.transcript) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
@@ -220,19 +279,7 @@ struct ResultView: View {
                     Text("\(model.harness.name) · \(model.projectName)")
                 }
                 Spacer()
-                if !model.running, !model.lastAnswer.isEmpty {
-                    Button("Copy answer") { model.copyLastAnswer() }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.white.opacity(0.85))
-                    Text("·")
-                }
-                if !model.running, let c = model.conversation, c.session != nil {
-                    Button("Open in Terminal") { History.openInTerminal(c) }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.white.opacity(0.85))
-                    Text("·")
-                }
-                Text(model.running ? "esc to stop" : "esc to close · ↩ to follow up")
+                if !model.running { Text("↩ to follow up") }
             }
             .font(.system(size: 11))
             .foregroundStyle(.secondary)

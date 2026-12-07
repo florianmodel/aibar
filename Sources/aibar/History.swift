@@ -34,6 +34,31 @@ enum History {
         if let d = try? enc.encode(Array(all.prefix(100))) { try? d.write(to: url, options: .atomic) }
     }
 
+    /// The agent's own app link for a session: Claude Desktop imports a Claude Code CLI session
+    /// (`claude://resume`), ChatGPT/Codex opens the thread (`codex://threads/<id>`).
+    private static func appLink(_ c: Conversation) -> URL? {
+        guard let s = c.session?.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return nil }
+        let link: URL?
+        switch c.harnessID {
+        case "claude": link = URL(string: "claude://resume?session=\(s)")
+        case "codex": link = URL(string: "codex://threads/\(s)")
+        default: link = nil
+        }
+        guard let link, NSWorkspace.shared.urlForApplication(toOpen: link) != nil else { return nil }
+        return link
+    }
+
+    /// Where "Open in …" goes: the agent's app if it has one installed, else Terminal.
+    static func handoffName(_ c: Conversation) -> String {
+        guard let link = appLink(c), let app = NSWorkspace.shared.urlForApplication(toOpen: link) else { return "Terminal" }
+        return FileManager.default.displayName(atPath: app.path).replacingOccurrences(of: ".app", with: "")
+    }
+
+    /// Continues the conversation in the agent's own app, or in Terminal for CLI-only agents.
+    static func openInHarness(_ c: Conversation) {
+        if let link = appLink(c) { NSWorkspace.shared.open(link) } else { openInTerminal(c) }
+    }
+
     /// Opens the conversation in Terminal via a .command file (no Automation permission needed).
     static func openInTerminal(_ c: Conversation) {
         let harness = Harnesses.byID(c.harnessID)
