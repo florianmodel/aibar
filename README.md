@@ -37,6 +37,17 @@ aibar makes room in the Dock with spacer tiles.
 - Each change restarts the Dock once, so the Dock flickers for a moment when you quit or launch.
 - "Remove space from Dock" and "Make room in Dock" in the menu do the same by hand.
 
+## Install
+
+Download the DMG from the [latest release](https://github.com/florianmodel/aibar/releases/latest) and drag aibar to Applications, or use Homebrew:
+
+```sh
+brew tap florianmodel/aibar https://github.com/florianmodel/aibar
+brew install --cask aibar
+```
+
+aibar is signed with a Developer ID and notarized by Apple, and updates itself through Sparkle. It is not in the Mac App Store.
+
 ## Requirements
 
 - A Mac with Apple silicon (M1 or later)
@@ -108,7 +119,7 @@ NOTARY_PROFILE="my-profile" \
 
 `NOTARY_PROFILE` is a profile created with `xcrun notarytool store-credentials`. Without `DEVELOPER_ID`, the DMG runs only on the Mac that built it.
 
-The Homebrew cask template is in `Casks/aibar.rb`.
+For a full release (preflight, build, sign, notarize, update feed, cask bump) use `./scripts/release.sh`. This repo is also the Homebrew tap: the cask is `Casks/aibar.rb`.
 
 ## License
 

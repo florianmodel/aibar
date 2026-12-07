@@ -3,6 +3,12 @@
 # writes the appcast and prints the cask checksum. Publishes nothing: uploading is a manual step.
 #   DEVELOPER_ID="Developer ID Application: Name (TEAMID)" NOTARY_PROFILE=aibar-notary ./scripts/release.sh
 # Version: bump CFBundleShortVersionString and CFBundleVersion in Resources/Info.plist first.
+#
+# Hosting (all on github.com/florianmodel/aibar, which must be public):
+#   - DMG + appcast.xml: GitHub Releases (SUFeedURL reads releases/latest/download/appcast.xml)
+#   - Homebrew: this repo is the tap:
+#       brew tap florianmodel/aibar https://github.com/florianmodel/aibar && brew install --cask aibar
+#   - Landing page: GitHub Pages, Settings > Pages > Deploy from branch main, folder /docs
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -35,10 +41,12 @@ cp "build/aibar-$VERSION.dmg" build/releases/
 ./scripts/appcast.sh "$VERSION"
 
 SHA=$(shasum -a 256 "build/aibar-$VERSION.dmg" | awk '{print $1}')
+# The repo is its own Homebrew tap: point the cask at this release.
+sed -i '' -e "s/^  version \".*\"/  version \"$VERSION\"/" -e "s/^  sha256 \".*\"/  sha256 \"$SHA\"/" Casks/aibar.rb
 cat <<EON
 
 Ready to publish aibar $VERSION (nothing has been uploaded):
   1. git tag v$VERSION && git push origin v$VERSION
   2. Create the GitHub release v$VERSION; upload build/releases/aibar-$VERSION.dmg and build/releases/appcast.xml
-  3. Casks/aibar.rb: version "$VERSION", sha256 "$SHA"
+  3. Commit and push Casks/aibar.rb (already updated to $VERSION) so brew picks it up
 EON
