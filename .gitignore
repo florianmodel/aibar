@@ -5,3 +5,4 @@ build/
 .swiftpm/
 docs/demo/icons/
 docs/demo/out/
+.agents/

@@ -1,1 +1,0 @@
-../../../../Skills/clarify-first/SKILL.md
